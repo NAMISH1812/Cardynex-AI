@@ -47,7 +47,7 @@ from app.styles import (
 
 st.set_page_config(
 
-    page_title="PulseGuard AI",
+    page_title="Cardynex AI",
 
     page_icon="🩺",
 
