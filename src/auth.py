@@ -1,5 +1,7 @@
 import bcrypt
+
 from src.database import (
+
     conn,
     cursor
 )
@@ -9,60 +11,107 @@ from src.database import (
 # -----------------------------
 
 def register_user(
+
     username,
+
     name,
+
+    email,
+
     password
 ):
 
-    hashed_password = bcrypt.hashpw(
-        password.encode(),
-        bcrypt.gensalt()
+    # -----------------------------
+    # Check Existing Username
+    # -----------------------------
+
+    cursor.execute(
+
+        """
+        SELECT *
+        FROM users
+        WHERE username = ?
+        """,
+
+        (username,)
     )
 
-    try:
+    existing_user = cursor.fetchone()
 
-        cursor.execute(
-
-            """
-            INSERT INTO users (
-                username,
-                name,
-                password
-            )
-
-            VALUES (?, ?, ?)
-            """,
-
-            (
-                username,
-                name,
-                hashed_password
-            )
-        )
-
-        conn.commit()
-
-        return True
-
-    except:
+    if existing_user:
 
         return False
 
+    # -----------------------------
+    # Hash Password
+    # -----------------------------
+
+    hashed_password = bcrypt.hashpw(
+
+        password.encode('utf-8'),
+
+        bcrypt.gensalt()
+    )
+
+    # -----------------------------
+    # Insert New User
+    # -----------------------------
+
+    cursor.execute(
+
+        """
+        INSERT INTO users (
+
+            username,
+
+            name,
+
+            email,
+
+            password
+
+        )
+
+        VALUES (?, ?, ?, ?)
+        """,
+
+        (
+
+            username,
+
+            name,
+
+            email,
+
+            hashed_password
+        )
+    )
+
+    conn.commit()
+
+    return True
 
 # -----------------------------
 # Login User
 # -----------------------------
 
 def login_user(
+
     username,
+
     password
 ):
+
+    # -----------------------------
+    # Fetch User Password
+    # -----------------------------
 
     cursor.execute(
 
         """
-        SELECT * FROM users
-        WHERE username=?
+        SELECT password
+        FROM users
+        WHERE username = ?
         """,
 
         (username,)
@@ -70,15 +119,27 @@ def login_user(
 
     user = cursor.fetchone()
 
-    if user:
+    # -----------------------------
+    # User Not Found
+    # -----------------------------
 
-        stored_password = user[3]
+    if not user:
 
-        if bcrypt.checkpw(
-            password.encode(),
-            stored_password
-        ):
+        return False
 
-            return True
+    stored_password = user[0]
+
+    # -----------------------------
+    # Verify Password
+    # -----------------------------
+
+    if bcrypt.checkpw(
+
+        password.encode('utf-8'),
+
+        stored_password
+    ):
+
+        return True
 
     return False
