@@ -99,7 +99,7 @@ if not st.session_state.authenticated:
                     background: linear-gradient(135deg, #00E5A8 0%, #00B4D8 100%);
                     -webkit-background-clip: text;
                     -webkit-text-fill-color: transparent;
-                '>PulseGuard AI</h1>
+                '>Cardynex AI</h1>
             </div>
             <p style='
                 font-size: 17px;
