@@ -556,7 +556,7 @@ else:
 
         st.info(
             """
-            PulseGuard AI combines
+            Cardynex AI combines
             machine learning and
             AI-driven healthcare
             analytics to monitor
