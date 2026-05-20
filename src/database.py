@@ -1,11 +1,47 @@
 import sqlite3
+import os
+
+# -----------------------------
+# Base Directory
+# -----------------------------
+
+BASE_DIR = os.path.dirname(
+    os.path.dirname(__file__)
+)
+
+# -----------------------------
+# Database Folder
+# -----------------------------
+
+DB_FOLDER = os.path.join(
+    BASE_DIR,
+    "database"
+)
+
+# Create folder if missing
+
+os.makedirs(
+    DB_FOLDER,
+    exist_ok=True
+)
+
+# -----------------------------
+# Database Path
+# -----------------------------
+
+DB_PATH = os.path.join(
+    DB_FOLDER,
+    "users.db"
+)
 
 # -----------------------------
 # Connect Database
 # -----------------------------
 
 conn = sqlite3.connect(
-    "database/users.db",
+
+    DB_PATH,
+
     check_same_thread=False
 )
 
@@ -25,7 +61,9 @@ cursor.execute(
 
         name TEXT,
 
-        password TEXT
+        email TEXT,
+
+        password BLOB
     )
     """
 )
@@ -57,7 +95,6 @@ cursor.execute(
     """
 )
 
-conn.commit()
 # -----------------------------
 # Alerts Table
 # -----------------------------
@@ -78,5 +115,9 @@ cursor.execute(
     )
     """
 )
+
+# -----------------------------
+# Commit Changes
+# -----------------------------
 
 conn.commit()
