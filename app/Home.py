@@ -316,7 +316,7 @@ else:
                 -webkit-background-clip: text;
                 -webkit-text-fill-color: transparent;
                 letter-spacing: -0.5px;
-            '>🩺 PulseGuard AI</div>
+            '>🩺 Cardynex AI</div>
             <div style='font-size: 12px; color: #6B7280; margin-top: 2px;'>
                 AI Healthcare Platform
             </div>
