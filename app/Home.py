@@ -624,7 +624,7 @@ st.divider()
 
 st.caption(
     """
-    PulseGuard AI © 2025
+    Cardynex AI © 2025
 
     AI-powered cardiovascular
     healthcare analytics platform.
