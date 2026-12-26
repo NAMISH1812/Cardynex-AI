@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cardynex-core"
+version = "0.1.0"
+description = "Frontend-independent cardiovascular ML, data processing, healthcare analytics, and reporting package extracted from Cardynex AI for Agensi agent skill integration."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.24",
+    "pandas>=2.0",
+    "scikit-learn>=1.3",
+    "joblib>=1.3",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+auth = ["bcrypt>=4.0"]
+dotenv = ["python-dotenv>=1.0"]
+training = ["xgboost>=2.0"]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+include = ["cardynex_core*"]

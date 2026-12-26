@@ -1,0 +1,82 @@
+# Cardynex Core (`agensi-integration`)
+
+Modular, frontend-independent Python architecture extracted from **Cardynex AI** for packaging as an AI agent skill in **Agensi**.
+
+All Streamlit, Plotly, and Matplotlib dependencies have been removed from the core package (`cardynex_core`). Every capability is exposed via typed, JSON-serializable dataclasses and a unified `CardynexService` facade.
+
+## Package Architecture
+
+```text
+cardynex_core/
+├── config.py                # Paths, feature schemas, risk/alert thresholds, decision mappings
+├── schemas.py               # Typed, JSON-serializable dataclasses (.to_dict())
+├── service.py               # High-level CardynexService facade (Agensi skill entry point)
+├── data/
+│   ├── preprocessing.py     # UCI Cleveland dataset loading, cleaning, binary target encoding, scaling
+│   └── wearable.py          # Wearable CSV validation/cleaning & bounded telemetry simulation
+├── ml/
+│   ├── models.py            # Lazy-loading ModelRegistry & joblib persistence
+│   ├── training.py          # LogisticRegression, RandomForest, optional XGBoost, Decision RF pipeline
+│   ├── evaluation.py        # Accuracy, recall, F1, confusion matrix, ROC-AUC data, feature importance
+│   └── inference.py         # Single-patient, simulated live, and batch wearable inference
+├── analytics/
+│   ├── risk.py              # Risk level, health status, and monitoring insight classification
+│   ├── alerts.py            # Alert thresholds, safety recommendations, alert timeline & CSV export
+│   └── reporting.py         # Health analytics report builder + JSON / CSV / Markdown exporters
+├── storage/
+│   ├── repository.py        # Configurable SQLite HealthRepository (no import-time side effects) & CSV logger
+│   └── auth.py              # Optional bcrypt-backed UserAuthService
+└── assistant/
+    └── engine.py            # LLM health assistant client (Groq/OpenAI-compatible) & <think> sanitizer
+```
+
+## Quick Start
+
+```python
+from cardynex_core import CardynexService
+
+with CardynexService(db_path=":memory:") as service:
+    # 1. Single-patient cardiovascular risk & decision assessment
+    assessment = service.assess_patient(
+        age=55,
+        sex=1,
+        blood_pressure=150,
+        cholesterol=260,
+        heart_rate=145,
+        exang=1,
+        oldpeak=2.5,
+        username="patient_01",
+        persist=True,
+    )
+    print(assessment.to_dict())
+
+    # 2. Historical analytics & multi-format reporting
+    report_md = service.export_health_report("patient_01", fmt="markdown")
+    alert_report = service.get_alert_report("patient_01")
+
+    # 3. Simulated live monitoring
+    live_readings = service.simulate_live_monitoring(count=3, seed=42)
+
+    # 4. Batch wearable CSV analysis
+    # batch = service.analyze_wearable_csv("path/to/wearable.csv")
+```
+
+## Agensi Skill Mapping
+
+`CardynexService.list_capabilities()` exposes the 7 core tool boundaries ready for Agensi skill registration:
+
+| Capability | Method | Output |
+|---|---|---|
+| Single-patient risk checkup | `assess_patient(...)` | `RiskAssessment` |
+| Live telemetry simulation | `simulate_live_monitoring(...)` | `List[RiskAssessment]` |
+| Batch wearable CSV analysis | `analyze_wearable_csv(...)` | `WearableBatchResult` |
+| Health analytics & reports | `get_health_report(...)` / `export_health_report(...)` | `HealthReport` / JSON, CSV, Markdown |
+| Alert analytics & safety | `get_alert_report(...)` / `export_alert_report_csv(...)` | `AlertReport` / CSV |
+| AI wellness guidance | `ask_health_assistant(...)` | `AssistantResponse` |
+| ML training & evaluation | `train_and_evaluate(...)` | `TrainingPipelineResult` |
+
+## Running Tests
+
+```bash
+python -m unittest discover -s tests -v
+```

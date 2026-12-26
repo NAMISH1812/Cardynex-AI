@@ -1,0 +1,201 @@
+"""Comprehensive tests for the frontend-independent cardynex_core package."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from cardynex_core import CardynexService, PatientMetrics
+from cardynex_core.analytics.alerts import evaluate_alert
+from cardynex_core.analytics.risk import (
+    classify_health_status,
+    classify_risk_level,
+    generate_monitoring_insight,
+)
+from cardynex_core.assistant.engine import HealthAssistantEngine, strip_think_tags
+from cardynex_core.data.preprocessing import preprocess_dataset
+from cardynex_core.data.wearable import simulate_wearable_readings
+from cardynex_core.ml.training import run_training_pipeline
+from cardynex_core.storage.auth import UserAuthService
+from cardynex_core.storage.repository import HealthRepository, append_health_record_csv
+
+
+class TestFrontendIndependence(unittest.TestCase):
+    def test_no_frontend_modules_loaded(self) -> None:
+        forbidden = {"streamlit", "plotly", "matplotlib"}
+        loaded = forbidden.intersection(sys.modules.keys())
+        self.assertEqual(loaded, set(), f"Unexpected frontend modules loaded: {loaded}")
+
+
+class TestDataAndTraining(unittest.TestCase):
+    def test_preprocess_cleveland_dataset(self) -> None:
+        ds = preprocess_dataset()
+        self.assertEqual(len(ds.feature_names), 7)
+        self.assertGreater(ds.X_train.shape[0], 200)
+        self.assertGreater(ds.X_test.shape[0], 50)
+        self.assertEqual(set(ds.y_train.unique()), {0, 1})
+
+    def test_training_and_evaluation_pipeline(self) -> None:
+        result = run_training_pipeline(save_artifacts=False, include_xgboost=False)
+        self.assertEqual(len(result.evaluations), 2)
+        self.assertEqual(len(result.feature_importance), 7)
+        self.assertIn("Random Forest", result.roc_curves)
+        self.assertGreater(result.roc_curves["Random Forest"]["auc"], 0.7)
+        # Ensure JSON serializable for agent tool output
+        json.dumps(result.to_dict())
+
+    def test_bounded_wearable_simulation(self) -> None:
+        r1 = list(simulate_wearable_readings(count=5, interval_seconds=0.0, seed=123))
+        r2 = list(simulate_wearable_readings(count=5, interval_seconds=0.0, seed=123))
+        self.assertEqual(len(r1), 5)
+        self.assertEqual(r1, r2)
+
+
+class TestRiskAndAlerts(unittest.TestCase):
+    def test_classifications(self) -> None:
+        self.assertEqual(classify_risk_level(0.9), "High Risk")
+        self.assertEqual(classify_risk_level(0.6), "Moderate Risk")
+        self.assertEqual(classify_risk_level(0.2), "Low Risk")
+
+        self.assertEqual(classify_health_status(0.85), "Critical")
+        self.assertEqual(classify_health_status(0.65), "High")
+        self.assertEqual(classify_health_status(0.4), "Moderate")
+        self.assertEqual(classify_health_status(0.1), "Stable")
+
+        self.assertIn("stable", generate_monitoring_insight(0.2).lower())
+
+    def test_alert_evaluation(self) -> None:
+        self.assertEqual(evaluate_alert(0.90).severity, "Critical")
+        self.assertEqual(evaluate_alert(0.70).severity, "High")
+        self.assertIsNone(evaluate_alert(0.40))
+
+
+class TestStorageAndAuth(unittest.TestCase):
+    def test_repository_and_auth(self) -> None:
+        with HealthRepository(db_path=":memory:") as repo:
+            auth = UserAuthService(repo)
+            self.assertTrue(auth.register_user("alice", "Alice", "a@example.com", "secret123"))
+            self.assertFalse(auth.register_user("alice", "Alice", "a@example.com", "secret123"))
+            self.assertTrue(auth.authenticate_user("alice", "secret123"))
+            self.assertFalse(auth.authenticate_user("alice", "wrong"))
+            self.assertFalse(auth.authenticate_user("missing", "secret123"))
+
+            rec = repo.save_health_record("alice", 120, 140, 240, 0.72, "Seek Medical Attention")
+            self.assertIsNotNone(rec.id)
+            records = repo.get_health_records("alice")
+            self.assertEqual(len(records), 1)
+
+            alert = repo.create_alert("alice", "High", "Elevated cardiovascular risk detected.")
+            self.assertIsNotNone(alert.id)
+            alerts = repo.get_alerts("alice")
+            self.assertEqual(len(alerts), 1)
+
+    def test_csv_history_logger(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            csv_path = Path(tmpdir) / "health_history.csv"
+            append_health_record_csv(csv_path, 120, 140, 240, 0.5, "Rest Recommended")
+            append_health_record_csv(csv_path, 130, 150, 250, 0.7, "Seek Medical Attention")
+            content = csv_path.read_text(encoding="utf-8")
+            self.assertEqual(len(content.strip().splitlines()), 3)
+
+
+class TestAssistantEngine(unittest.TestCase):
+    def test_strip_think_tags(self) -> None:
+        raw = "<think>internal reasoning\nline2</think>\n## Health Assessment\nStay healthy."
+        self.assertEqual(strip_think_tags(raw), "## Health Assessment\nStay healthy.")
+
+    def test_missing_config_returns_structured_error(self) -> None:
+        engine = HealthAssistantEngine(api_key="", api_url="")
+        resp = engine.generate_response("Heart Rate: 100", "Diet tips?")
+        self.assertFalse(resp.success)
+        self.assertIsNotNone(resp.error)
+
+    @patch("cardynex_core.assistant.engine.requests.post")
+    def test_mocked_llm_response(self, mock_post: MagicMock) -> None:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": "<think>chain of thought</think>## Health Assessment\nLooks good."
+                    }
+                }
+            ]
+        }
+        mock_post.return_value = mock_resp
+
+        engine = HealthAssistantEngine(api_key="test-key", api_url="https://api.example.com/v1/chat")
+        resp = engine.generate_response("Heart Rate: 80", "How is my heart?")
+        self.assertTrue(resp.success)
+        self.assertEqual(resp.reply, "## Health Assessment\nLooks good.")
+        json.dumps(resp.to_dict())
+
+
+class TestCardynexServiceIntegration(unittest.TestCase):
+    def test_end_to_end_service_workflow(self) -> None:
+        with CardynexService(db_path=":memory:") as service:
+            # 1. Single patient assessment + persistence
+            assessment = service.assess_patient(
+                age=55,
+                sex=1,
+                blood_pressure=150,
+                cholesterol=260,
+                heart_rate=145,
+                exang=1,
+                oldpeak=2.5,
+                username="patient_01",
+                persist=True,
+            )
+            self.assertGreaterEqual(assessment.risk_probability, 0.0)
+            self.assertLessEqual(assessment.risk_probability, 1.0)
+            json.dumps(assessment.to_dict())
+
+            # 2. Live monitoring simulation
+            live = service.simulate_live_monitoring(count=3, seed=42)
+            self.assertEqual(len(live), 3)
+
+            # 3. Batch wearable CSV analysis (with 1 invalid row)
+            csv_payload = (
+                "age,sex,trestbps,chol,thalach,exang,oldpeak\n"
+                "55,1,150,260,145,1,2.5\n"
+                "42,0,120,190,165,0,0.2\n"
+                "bad,1,130,200,150,0,1.0\n"
+            )
+            batch = service.analyze_wearable_csv(csv_payload, is_csv_content=True)
+            self.assertEqual(batch.summary.total_records, 2)
+            self.assertEqual(batch.summary.dropped_rows, 1)
+            json.dumps(batch.to_dict())
+
+            # 4. Health reports (JSON, CSV, Markdown)
+            report = service.get_health_report("patient_01")
+            self.assertEqual(report.total_records, 1)
+            self.assertIsNotNone(report.latest_assessment)
+            parsed_json = json.loads(service.export_health_report("patient_01", fmt="json"))
+            self.assertEqual(parsed_json["username"], "patient_01")
+            self.assertIn("heart_rate", service.export_health_report("patient_01", fmt="csv"))
+            self.assertIn("# Cardiovascular Health Report", service.export_health_report("patient_01", fmt="markdown"))
+
+            # 5. Alert report
+            alert_report = service.get_alert_report("patient_01")
+            json.dumps(alert_report.to_dict())
+            self.assertIn("severity", service.export_alert_report_csv("patient_01"))
+
+            # 6. Capabilities discovery
+            caps = service.list_capabilities()
+            self.assertEqual(len(caps), 7)
+
+    def test_invalid_metrics_raises_value_error(self) -> None:
+        bad = PatientMetrics(
+            age=-5, sex=1, blood_pressure=120, cholesterol=200, heart_rate=80, exang=0, oldpeak=0.0
+        )
+        with self.assertRaises(ValueError):
+            bad.validate()
+
+
+if __name__ == "__main__":
+    unittest.main()

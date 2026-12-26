@@ -1,0 +1,79 @@
+"""Configuration constants, feature definitions, and clinical thresholds for Cardynex Core."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Dict, Tuple
+
+# Default repository paths (resolved relative to package parent directory)
+PACKAGE_ROOT = Path(__file__).resolve().parent
+REPO_ROOT = PACKAGE_ROOT.parent
+DEFAULT_DATASET_PATH = REPO_ROOT / "dataset" / "processed.cleveland.data"
+DEFAULT_MODELS_DIR = REPO_ROOT / "models"
+DEFAULT_HAZARD_MODEL_PATH = DEFAULT_MODELS_DIR / "random_forest.pkl"
+DEFAULT_DECISION_MODEL_PATH = DEFAULT_MODELS_DIR / "decision_random_forest.pkl"
+DEFAULT_DB_PATH = REPO_ROOT / "database" / "users.db"
+
+# UCI Cleveland Heart Disease dataset schema
+CLEVELAND_COLUMNS: Tuple[str, ...] = (
+    "age",
+    "sex",
+    "cp",
+    "trestbps",
+    "chol",
+    "fbs",
+    "restecg",
+    "thalach",
+    "exang",
+    "oldpeak",
+    "slope",
+    "ca",
+    "thal",
+    "num",
+)
+
+# 7 core features used by the cardiovascular hazard model
+HAZARD_FEATURE_COLUMNS: Tuple[str, ...] = (
+    "age",
+    "sex",
+    "trestbps",
+    "chol",
+    "thalach",
+    "exang",
+    "oldpeak",
+)
+
+# 4 features used by the decision intelligence model
+DECISION_FEATURE_COLUMNS: Tuple[str, ...] = (
+    "heart_rate",
+    "blood_pressure",
+    "cholesterol",
+    "risk_probability",
+)
+
+# Decision code to clean, frontend-independent recommendation text
+DECISION_MAP: Dict[int, str] = {
+    0: "Continue Monitoring",
+    1: "Rest Recommended",
+    2: "Seek Medical Attention",
+    3: "Emergency Alert",
+}
+
+# Risk & Alert thresholds extracted from Cardynex-AI
+DECISION_LABEL_THRESHOLDS: Tuple[float, float, float] = (0.30, 0.60, 0.80)
+
+ALERT_CRITICAL_THRESHOLD: float = 0.85
+ALERT_HIGH_THRESHOLD: float = 0.60
+
+HEALTH_STATUS_CRITICAL_THRESHOLD: float = 0.80
+HEALTH_STATUS_HIGH_THRESHOLD: float = 0.60
+HEALTH_STATUS_MODERATE_THRESHOLD: float = 0.30
+
+RISK_LEVEL_HIGH_THRESHOLD: float = 0.80
+RISK_LEVEL_MODERATE_THRESHOLD: float = 0.50
+
+# Default LLM Assistant settings
+DEFAULT_LLM_MODEL: str = "llama-3.3-70b-versatile"
+DEFAULT_LLM_TEMPERATURE: float = 0.3
+DEFAULT_LLM_MAX_TOKENS: int = 600
+DEFAULT_LLM_TIMEOUT_SECONDS: int = 60

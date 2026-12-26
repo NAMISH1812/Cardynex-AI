@@ -1,0 +1,290 @@
+"""High-level CardynexService facade designed for Agensi AI agent skill integration."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Union
+
+from cardynex_core.analytics.alerts import build_alert_report, export_alert_report_csv
+from cardynex_core.analytics.reporting import (
+    build_health_report,
+    export_health_report_csv,
+    export_health_report_json,
+    export_health_report_markdown,
+)
+from cardynex_core.assistant.engine import (
+    HealthAssistantEngine,
+    context_from_assessment,
+    context_from_health_record,
+)
+from cardynex_core.config import (
+    DEFAULT_DATASET_PATH,
+    DEFAULT_DB_PATH,
+    DEFAULT_DECISION_MODEL_PATH,
+    DEFAULT_HAZARD_MODEL_PATH,
+)
+from cardynex_core.data.wearable import load_wearable_csv
+from cardynex_core.ml.inference import CardiovascularPredictor
+from cardynex_core.ml.models import ModelRegistry
+from cardynex_core.ml.training import TrainingPipelineResult, run_training_pipeline
+from cardynex_core.schemas import (
+    AlertReport,
+    AssistantResponse,
+    HealthReport,
+    PatientMetrics,
+    RiskAssessment,
+    WearableBatchResult,
+)
+from cardynex_core.storage.repository import HealthRepository
+
+
+class CardynexService:
+    """Unified, frontend-independent service facade for Cardynex AI capabilities.
+
+    Every method accepts plain Python primitives / typed dataclasses and returns
+    JSON-serializable dataclasses, making it directly wrappable as Agensi AI
+    agent skill tools or MCP endpoints.
+    """
+
+    def __init__(
+        self,
+        hazard_model_path: Union[str, Path] = DEFAULT_HAZARD_MODEL_PATH,
+        decision_model_path: Union[str, Path] = DEFAULT_DECISION_MODEL_PATH,
+        db_path: Union[str, Path] = DEFAULT_DB_PATH,
+        assistant_engine: Optional[HealthAssistantEngine] = None,
+        repository: Optional[HealthRepository] = None,
+        registry: Optional[ModelRegistry] = None,
+    ) -> None:
+        self.registry = registry or ModelRegistry(
+            hazard_model_path=hazard_model_path,
+            decision_model_path=decision_model_path,
+        )
+        self.predictor = CardiovascularPredictor(registry=self.registry)
+        self.repository = repository or HealthRepository(db_path=db_path)
+        self.assistant = assistant_engine or HealthAssistantEngine()
+
+    def close(self) -> None:
+        self.repository.close()
+
+    def __enter__(self) -> "CardynexService":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
+
+    # -----------------------------
+    # Tool 1: Single-Patient Risk Assessment
+    # -----------------------------
+
+    def assess_patient(
+        self,
+        age: float,
+        sex: int,
+        blood_pressure: float,
+        cholesterol: float,
+        heart_rate: float,
+        exang: int,
+        oldpeak: float,
+        username: Optional[str] = None,
+        persist: bool = False,
+    ) -> RiskAssessment:
+        """Predict cardiovascular risk and clinical recommendation for a patient.
+
+        When `persist=True` and `username` is provided, saves the health record
+        and any triggered High/Critical alert to the repository.
+        """
+        metrics = PatientMetrics(
+            age=age,
+            sex=sex,
+            blood_pressure=blood_pressure,
+            cholesterol=cholesterol,
+            heart_rate=heart_rate,
+            exang=exang,
+            oldpeak=oldpeak,
+        )
+        assessment = self.predictor.predict(metrics)
+
+        if persist and username:
+            self.repository.save_health_record(
+                username=username,
+                heart_rate=metrics.heart_rate,
+                blood_pressure=metrics.blood_pressure,
+                cholesterol=metrics.cholesterol,
+                risk_probability=assessment.risk_probability,
+                recommendation=assessment.recommendation,
+                timestamp=assessment.timestamp,
+            )
+            if assessment.alert is not None:
+                self.repository.create_alert(
+                    username=username,
+                    severity=assessment.alert.severity,
+                    message=assessment.alert.message,
+                    timestamp=assessment.timestamp,
+                )
+
+        return assessment
+
+    # -----------------------------
+    # Tool 2: Simulated Live Monitoring
+    # -----------------------------
+
+    def simulate_live_monitoring(
+        self,
+        count: int = 1,
+        seed: Optional[int] = None,
+    ) -> List[RiskAssessment]:
+        """Generate one or more simulated wearable readings with risk & decision predictions."""
+        import random
+
+        rng = random.Random(seed) if seed is not None else None
+        results: List[RiskAssessment] = []
+        for _ in range(count):
+            sub_seed = rng.randint(0, 10**9) if rng is not None else None
+            results.append(self.predictor.predict_live_simulation(seed=sub_seed))
+        return results
+
+    # -----------------------------
+    # Tool 3: Batch Wearable CSV Analysis
+    # -----------------------------
+
+    def analyze_wearable_csv(
+        self,
+        source: Union[str, Path, io.IOBase],
+        is_csv_content: bool = False,
+    ) -> WearableBatchResult:
+        """Clean and analyze a wearable CSV file or raw CSV payload."""
+        df, dropped = load_wearable_csv(source, is_csv_content=is_csv_content)
+        result = self.predictor.predict_wearable_batch(df)
+        if dropped > 0:
+            # Preserve total dropped rows from initial CSV load
+            summary = result.summary
+            from dataclasses import replace
+
+            result = replace(
+                result,
+                summary=replace(summary, dropped_rows=summary.dropped_rows + dropped),
+            )
+        return result
+
+    # -----------------------------
+    # Tool 4: Health Analytics & Reporting
+    # -----------------------------
+
+    def get_health_report(self, username: str) -> HealthReport:
+        """Generate a structured cardiovascular health analytics report for a user."""
+        records = self.repository.get_health_records(username)
+        return build_health_report(username, records)
+
+    def export_health_report(self, username: str, fmt: str = "json") -> str:
+        """Export a user's health report as 'json', 'csv', or 'markdown'."""
+        report = self.get_health_report(username)
+        fmt_lower = fmt.lower()
+        if fmt_lower == "json":
+            return export_health_report_json(report)
+        if fmt_lower == "csv":
+            return export_health_report_csv(report)
+        if fmt_lower in ("md", "markdown"):
+            return export_health_report_markdown(report)
+        raise ValueError(f"Unsupported export format: {fmt}. Use 'json', 'csv', or 'markdown'.")
+
+    # -----------------------------
+    # Tool 5: Alert Analytics & Reporting
+    # -----------------------------
+
+    def get_alert_report(self, username: str) -> AlertReport:
+        """Generate a structured alert history & safety report for a user."""
+        alerts = self.repository.get_alerts(username)
+        return build_alert_report(username, alerts)
+
+    def export_alert_report_csv(self, username: str) -> str:
+        """Export a user's alert report as CSV."""
+        return export_alert_report_csv(self.get_alert_report(username))
+
+    # -----------------------------
+    # Tool 6: AI Health Assistant
+    # -----------------------------
+
+    def ask_health_assistant(
+        self,
+        question: str,
+        username: Optional[str] = None,
+        assessment: Optional[RiskAssessment] = None,
+    ) -> AssistantResponse:
+        """Ask the AI health assistant using either an explicit assessment or the user's latest record."""
+        if assessment is not None:
+            context = context_from_assessment(assessment)
+        elif username is not None:
+            records = self.repository.get_health_records(username)
+            if not records:
+                return AssistantResponse(
+                    success=False,
+                    reply="",
+                    model=self.assistant.model,
+                    error=f"No health records found for user '{username}'.",
+                )
+            context = context_from_health_record(records[-1])
+        else:
+            raise ValueError("Provide either `assessment` or `username` for patient context.")
+
+        return self.assistant.generate_response(user_data=context, user_question=question)
+
+    # -----------------------------
+    # Tool 7: ML Training & Evaluation Pipeline
+    # -----------------------------
+
+    def train_and_evaluate(
+        self,
+        dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
+        save_artifacts: bool = False,
+        include_xgboost: bool = False,
+    ) -> TrainingPipelineResult:
+        """Run the end-to-end model training, evaluation, and decision-model pipeline."""
+        result = run_training_pipeline(
+            dataset_path=dataset_path,
+            save_artifacts=save_artifacts,
+            hazard_model_path=self.registry.hazard_model_path,
+            decision_model_path=self.registry.decision_model_path,
+            include_xgboost=include_xgboost,
+        )
+        if save_artifacts:
+            self.registry.reload()
+        return result
+
+    # -----------------------------
+    # Skill Metadata Discovery (Agensi)
+    # -----------------------------
+
+    @staticmethod
+    def list_capabilities() -> List[Dict[str, Any]]:
+        """Describe the available tool capabilities for Agensi skill registration."""
+        return [
+            {
+                "name": "assess_patient",
+                "description": "Predict cardiovascular risk probability, health status, clinical recommendation, and alert triggers from 7 patient/wearable metrics.",
+            },
+            {
+                "name": "simulate_live_monitoring",
+                "description": "Generate simulated wearable cardiovascular telemetry with real-time risk and decision predictions.",
+            },
+            {
+                "name": "analyze_wearable_csv",
+                "description": "Validate, clean, and batch-analyze wearable CSV datasets for cardiovascular risk trends and critical events.",
+            },
+            {
+                "name": "get_health_report",
+                "description": "Compute historical cardiovascular analytics, vital statistics, risk distributions, and exportable JSON/CSV/Markdown reports.",
+            },
+            {
+                "name": "get_alert_report",
+                "description": "Summarize cardiovascular risk alerts, severity distribution, timeline, and clinical safety recommendations.",
+            },
+            {
+                "name": "ask_health_assistant",
+                "description": "Generate personalized cardiovascular wellness guidance using patient health context and an LLM backend.",
+            },
+            {
+                "name": "train_and_evaluate",
+                "description": "Preprocess the Cleveland dataset, train hazard & decision ML models, and compute evaluation metrics, ROC-AUC, and feature importances.",
+            },
+        ]
