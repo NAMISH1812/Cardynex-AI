@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 from cardynex_core.analytics.alerts import build_alert_report, export_alert_report_csv
 from cardynex_core.analytics.reporting import (
@@ -13,6 +13,7 @@ from cardynex_core.analytics.reporting import (
     export_health_report_json,
     export_health_report_markdown,
 )
+from cardynex_core.analytics.wearable import build_wearable_analytics_report
 from cardynex_core.assistant.engine import (
     HealthAssistantEngine,
     context_from_assessment,
@@ -25,7 +26,11 @@ from cardynex_core.config import (
     DEFAULT_HAZARD_MODEL_PATH,
 )
 from cardynex_core.data.preprocessing import load_cleveland_dataset
-from cardynex_core.data.wearable import load_wearable_csv
+from cardynex_core.data.wearable import (
+    load_raw_wearable_data,
+    load_wearable_csv,
+    load_wearable_json,
+)
 from cardynex_core.ml.explainability import ShapExplainer
 from cardynex_core.ml.inference import CardiovascularPredictor
 from cardynex_core.ml.models import ModelRegistry
@@ -39,6 +44,7 @@ from cardynex_core.schemas import (
     PatientMetrics,
     RiskAssessment,
     WaterfallPlotData,
+    WearableAnalyticsReport,
     WearableBatchResult,
 )
 from cardynex_core.storage.repository import HealthRepository
@@ -172,6 +178,48 @@ class CardynexService:
                 summary=replace(summary, dropped_rows=summary.dropped_rows + dropped),
             )
         return result
+
+    def analyze_wearable_json(
+        self,
+        source: Union[str, Path, io.IOBase, Dict[str, Any], List[Dict[str, Any]]],
+        is_json_content: bool = False,
+    ) -> WearableBatchResult:
+        """Clean and analyze wearable telemetry from a JSON file, JSON string, or Python list/dict."""
+        df, dropped = load_wearable_json(source, is_json_content=is_json_content)
+        result = self.predictor.predict_wearable_batch(df)
+        if dropped > 0:
+            summary = result.summary
+            from dataclasses import replace
+
+            result = replace(
+                result,
+                summary=replace(summary, dropped_rows=summary.dropped_rows + dropped),
+            )
+        return result
+
+    def compute_wearable_analytics(
+        self,
+        source: Union[str, Path, io.IOBase, Any],
+        input_format: str = "auto",
+        is_raw_content: bool = False,
+        rolling_windows: Sequence[int] = (3, 7),
+        z_threshold: float = 2.0,
+        iqr_multiplier: float = 1.5,
+    ) -> WearableAnalyticsReport:
+        """Run full wearable analytics: completeness, rolling averages, daily/weekly trends, and anomalies."""
+        raw_df = load_raw_wearable_data(
+            source,
+            input_format=input_format,
+            is_raw_content=is_raw_content,
+        )
+        batch_result = self.predictor.predict_wearable_batch(raw_df)
+        return build_wearable_analytics_report(
+            raw_df=raw_df,
+            batch_result=batch_result,
+            rolling_windows=rolling_windows,
+            z_threshold=z_threshold,
+            iqr_multiplier=iqr_multiplier,
+        )
 
     # -----------------------------
     # Tool 4: Health Analytics & Reporting
@@ -369,5 +417,13 @@ class CardynexService:
             {
                 "name": "get_shap_importance_rankings",
                 "description": "Compute global SHAP feature importance rankings (mean |SHAP|) across the Cleveland dataset or a wearable batch.",
+            },
+            {
+                "name": "analyze_wearable_json",
+                "description": "Validate, clean, and batch-analyze wearable JSON payloads (file, JSON string, or list/dict) for cardiovascular risk.",
+            },
+            {
+                "name": "compute_wearable_analytics",
+                "description": "Compute wearable data completeness scores, rolling averages, daily/weekly trends, and statistical anomalies (Z-score & IQR) from CSV or JSON.",
             },
         ]

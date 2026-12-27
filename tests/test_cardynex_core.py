@@ -187,7 +187,7 @@ class TestCardynexServiceIntegration(unittest.TestCase):
 
             # 6. Capabilities discovery
             caps = service.list_capabilities()
-            self.assertEqual(len(caps), 9)
+            self.assertEqual(len(caps), 11)
 
     def test_invalid_metrics_raises_value_error(self) -> None:
         bad = PatientMetrics(
@@ -291,6 +291,100 @@ class TestShapExplainability(unittest.TestCase):
                 self.assertEqual(svg_wf.image_format, "svg")
                 self.assertIn("<svg", svg_path.read_text(encoding="utf-8"))
                 json.dumps(svg_wf.to_dict())
+
+
+class TestWearableAnalytics(unittest.TestCase):
+    def _build_multiweek_json_records(self) -> list:
+        # 10 readings across 2 ISO weeks with 1 clear statistical outlier (index 8)
+        # and 1 incomplete row (index 9) to exercise completeness scoring
+        return [
+            {"timestamp": "2026-12-14T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 120, "cholesterol": 200, "heart_rate": 72, "exang": 0, "oldpeak": 0.4},
+            {"timestamp": "2026-12-14T20:00:00Z", "age": 52, "sex": 1, "blood_pressure": 122, "cholesterol": 202, "heart_rate": 75, "exang": 0, "oldpeak": 0.4},
+            {"timestamp": "2026-12-15T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 124, "cholesterol": 205, "heart_rate": 76, "exang": 0, "oldpeak": 0.5},
+            {"timestamp": "2026-12-16T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 125, "cholesterol": 206, "heart_rate": 78, "exang": 0, "oldpeak": 0.5},
+            {"timestamp": "2026-12-17T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 126, "cholesterol": 208, "heart_rate": 77, "exang": 0, "oldpeak": 0.6},
+            {"timestamp": "2026-12-21T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 128, "cholesterol": 210, "heart_rate": 80, "exang": 0, "oldpeak": 0.6},
+            {"timestamp": "2026-12-22T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 129, "cholesterol": 212, "heart_rate": 82, "exang": 0, "oldpeak": 0.7},
+            {"timestamp": "2026-12-23T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 130, "cholesterol": 214, "heart_rate": 81, "exang": 0, "oldpeak": 0.7},
+            # Statistical anomaly: extreme heart rate and blood pressure spike
+            {"timestamp": "2026-12-24T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 210, "cholesterol": 340, "heart_rate": 195, "exang": 1, "oldpeak": 3.5},
+            # Incomplete row (missing cholesterol and invalid heart_rate)
+            {"timestamp": "2026-12-25T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 125, "cholesterol": None, "heart_rate": "bad", "exang": 0, "oldpeak": 0.5},
+        ]
+
+    def test_json_input_and_full_wearable_analytics(self) -> None:
+        records = self._build_multiweek_json_records()
+        json_payload = json.dumps({"records": records})
+
+        with CardynexService(db_path=":memory:") as service:
+            # 1. Batch ML analysis from JSON string with aliased vital keys
+            batch = service.analyze_wearable_json(json_payload, is_json_content=True)
+            self.assertEqual(batch.summary.total_records, 9)
+            self.assertEqual(batch.summary.dropped_rows, 1)
+
+            # 2. Full wearable analytics from JSON string
+            report = service.compute_wearable_analytics(
+                json_payload,
+                input_format="json",
+                is_raw_content=True,
+                rolling_windows=(3, 7),
+                z_threshold=2.0,
+                iqr_multiplier=1.5,
+            )
+
+            # Completeness scores
+            self.assertEqual(report.completeness.total_rows, 10)
+            self.assertEqual(report.completeness.valid_rows, 9)
+            self.assertEqual(report.completeness.incomplete_rows, 1)
+            self.assertEqual(report.completeness.missing_counts["chol"], 1)
+            self.assertEqual(report.completeness.missing_counts["thalach"], 1)
+            self.assertTrue(report.completeness.has_timestamps)
+            self.assertEqual(report.completeness.timestamp_completeness, 100.0)
+            self.assertEqual(report.completeness.quality_grade, "Excellent")
+
+            # Rolling averages (4 metrics x 2 windows = 8 series)
+            self.assertEqual(len(report.rolling_averages), 8)
+            for series in report.rolling_averages:
+                self.assertEqual(len(series.values), 9)
+                self.assertEqual(len(series.timestamps), 9)
+
+            # Daily and weekly trends across 2 weeks
+            self.assertEqual(report.timestamp_source, "provided")
+            self.assertEqual(len(report.daily_trends), 8)
+            self.assertEqual(len(report.weekly_trends), 2)
+            self.assertEqual(report.daily_trends[0].record_count, 2)  # 2026-12-14 has 2 readings
+            self.assertIn("heart_rate", report.trend_directions)
+
+            # Statistical anomaly detection catches the spike at index 8
+            self.assertGreater(report.anomalies.total_anomalies, 0)
+            self.assertIn("heart_rate", report.anomalies.anomalies_by_metric)
+            self.assertIn("blood_pressure", report.anomalies.anomalies_by_metric)
+            hr_anomalies = [a for a in report.anomalies.anomalies if a.metric == "heart_rate"]
+            self.assertTrue(any(a.record_index == 8 and a.direction == "high" for a in hr_anomalies))
+
+            # Full JSON serializability for Agensi skill output
+            json.dumps(report.to_dict())
+
+    def test_json_file_and_inferred_timestamps_fallback(self) -> None:
+        # Payload without timestamps -> inferred daily timestamps
+        no_ts_records = [
+            {"age": 48, "sex": 0, "trestbps": 118, "chol": 195, "thalach": 150, "exang": 0, "oldpeak": 0.2},
+            {"age": 48, "sex": 0, "trestbps": 120, "chol": 198, "thalach": 152, "exang": 0, "oldpeak": 0.3},
+            {"age": 48, "sex": 0, "trestbps": 122, "chol": 200, "thalach": 155, "exang": 0, "oldpeak": 0.4},
+            {"age": 48, "sex": 0, "trestbps": 124, "chol": 202, "thalach": 156, "exang": 0, "oldpeak": 0.4},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            json_file = Path(tmpdir) / "wearable.json"
+            json_file.write_text(json.dumps(no_ts_records), encoding="utf-8")
+
+            with CardynexService(db_path=":memory:") as service:
+                report = service.compute_wearable_analytics(json_file)
+                self.assertEqual(report.timestamp_source, "inferred")
+                self.assertEqual(report.completeness.overall_score, 100.0)
+                self.assertFalse(report.completeness.has_timestamps)
+                self.assertEqual(len(report.daily_trends), 4)
+                self.assertGreaterEqual(len(report.weekly_trends), 1)
+                json.dumps(report.to_dict())
 
 
 if __name__ == "__main__":

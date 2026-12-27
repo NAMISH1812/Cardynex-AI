@@ -267,3 +267,90 @@ class GlobalShapReport(SerializableMixin):
     sample_count: int
     base_value: float
     importance_rankings: List[FeatureImportanceRank]
+
+
+@dataclass(frozen=True)
+class DataCompletenessReport(SerializableMixin):
+    """Data quality and completeness metrics for a wearable dataset."""
+
+    total_rows: int
+    valid_rows: int
+    incomplete_rows: int
+    overall_score: float
+    row_completeness_rate: float
+    column_scores: Dict[str, float]
+    missing_counts: Dict[str, int]
+    has_timestamps: bool
+    timestamp_completeness: float
+    quality_grade: str
+
+
+@dataclass(frozen=True)
+class RollingAverageSeries(SerializableMixin):
+    """Rolling average series for a single wearable metric and window size."""
+
+    metric: str
+    window: int
+    timestamps: List[str]
+    values: List[float]
+    latest_value: float
+    min_value: float
+    max_value: float
+
+
+@dataclass(frozen=True)
+class TrendBucket(SerializableMixin):
+    """Aggregated daily or weekly cardiovascular wearable trend bucket."""
+
+    period: str
+    record_count: int
+    avg_heart_rate: float
+    max_heart_rate: float
+    min_heart_rate: float
+    avg_blood_pressure: float
+    avg_cholesterol: float
+    avg_risk_probability: float
+    max_risk_probability: float
+    critical_events_count: int
+
+
+@dataclass(frozen=True)
+class WearableAnomaly(SerializableMixin):
+    """Single statistically detected anomaly in wearable telemetry."""
+
+    record_index: int
+    timestamp: Optional[str]
+    metric: str
+    value: float
+    z_score: float
+    method: str  # "z_score", "iqr", or "both"
+    severity: str  # "moderate" or "high"
+    direction: str  # "high" or "low"
+    expected_min: float
+    expected_max: float
+
+
+@dataclass(frozen=True)
+class AnomalyReport(SerializableMixin):
+    """Summary of statistical anomalies across wearable records."""
+
+    total_anomalies: int
+    anomalous_record_count: int
+    anomaly_rate_pct: float
+    anomalies_by_metric: Dict[str, int]
+    anomalies: List[WearableAnomaly]
+
+
+@dataclass(frozen=True)
+class WearableAnalyticsReport(SerializableMixin):
+    """Comprehensive frontend-independent wearable analytics report."""
+
+    completeness: DataCompletenessReport
+    batch_summary: WearableBatchSummary
+    rolling_averages: List[RollingAverageSeries]
+    daily_trends: List[TrendBucket]
+    weekly_trends: List[TrendBucket]
+    trend_directions: Dict[str, str]
+    timestamp_source: str  # "provided" or "inferred"
+    anomalies: AnomalyReport
+    records: List[Dict[str, Any]]

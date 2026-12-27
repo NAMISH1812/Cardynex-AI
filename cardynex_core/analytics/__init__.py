@@ -17,6 +17,13 @@ from cardynex_core.analytics.risk import (
     classify_risk_level,
     generate_monitoring_insight,
 )
+from cardynex_core.analytics.wearable import (
+    build_wearable_analytics_report,
+    compute_daily_and_weekly_trends,
+    compute_data_completeness,
+    compute_rolling_averages,
+    detect_statistical_anomalies,
+)
 
 __all__ = [
     "classify_risk_level",
@@ -30,4 +37,9 @@ __all__ = [
     "export_health_report_csv",
     "export_health_report_json",
     "export_health_report_markdown",
+    "compute_data_completeness",
+    "compute_rolling_averages",
+    "compute_daily_and_weekly_trends",
+    "detect_statistical_anomalies",
+    "build_wearable_analytics_report",
 ]

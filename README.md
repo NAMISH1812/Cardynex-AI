@@ -23,7 +23,8 @@ cardynex_core/
 ├── analytics/
 │   ├── risk.py              # Risk level, health status, and monitoring insight classification
 │   ├── alerts.py            # Alert thresholds, safety recommendations, alert timeline & CSV export
-│   └── reporting.py         # Health analytics report builder + JSON / CSV / Markdown exporters
+│   ├── reporting.py         # Health analytics report builder + JSON / CSV / Markdown exporters
+│   └── wearable.py          # Wearable analytics: completeness scores, rolling averages, daily/weekly trends & anomaly detection
 ├── storage/
 │   ├── repository.py        # Configurable SQLite HealthRepository (no import-time side effects) & CSV logger
 │   └── auth.py              # Optional bcrypt-backed UserAuthService
@@ -73,19 +74,22 @@ with CardynexService(db_path=":memory:") as service:
     rankings = service.get_shap_importance_rankings()
     print(rankings.to_dict())
 
-    # 5. Batch wearable CSV analysis
+    # 5. Wearable analytics from JSON or CSV (completeness, rolling averages, daily/weekly trends, anomalies)
+    # analytics = service.compute_wearable_analytics("path/to/wearable.json")
     # batch = service.analyze_wearable_csv("path/to/wearable.csv")
 ```
 
 ## Agensi Skill Mapping
 
-`CardynexService.list_capabilities()` exposes the 9 core tool boundaries ready for Agensi skill registration:
+`CardynexService.list_capabilities()` exposes the 11 core tool boundaries ready for Agensi skill registration:
 
 | Capability | Method | Output |
 |---|---|---|
 | Single-patient risk checkup | `assess_patient(...)` | `RiskAssessment` |
 | Live telemetry simulation | `simulate_live_monitoring(...)` | `List[RiskAssessment]` |
 | Batch wearable CSV analysis | `analyze_wearable_csv(...)` | `WearableBatchResult` |
+| Batch wearable JSON analysis | `analyze_wearable_json(...)` | `WearableBatchResult` |
+| Wearable analytics (rolling, trends, anomalies, completeness) | `compute_wearable_analytics(...)` | `WearableAnalyticsReport` |
 | Health analytics & reports | `get_health_report(...)` / `export_health_report(...)` | `HealthReport` / JSON, CSV, Markdown |
 | Alert analytics & safety | `get_alert_report(...)` / `export_alert_report_csv(...)` | `AlertReport` / CSV |
 | AI wellness guidance | `ask_health_assistant(...)` | `AssistantResponse` |

@@ -4,7 +4,12 @@ from cardynex_core.data.preprocessing import PreprocessedDataset, load_cleveland
 from cardynex_core.data.wearable import (
     clean_wearable_dataframe,
     generate_simulated_metrics,
+    load_raw_wearable_csv,
+    load_raw_wearable_data,
+    load_raw_wearable_json,
     load_wearable_csv,
+    load_wearable_json,
+    normalize_wearable_columns,
     simulate_wearable_readings,
 )
 
@@ -12,8 +17,13 @@ __all__ = [
     "PreprocessedDataset",
     "load_cleveland_dataset",
     "preprocess_dataset",
+    "normalize_wearable_columns",
     "clean_wearable_dataframe",
+    "load_raw_wearable_csv",
     "load_wearable_csv",
+    "load_raw_wearable_json",
+    "load_wearable_json",
+    "load_raw_wearable_data",
     "generate_simulated_metrics",
     "simulate_wearable_readings",
 ]
