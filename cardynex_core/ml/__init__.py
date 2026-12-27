@@ -6,6 +6,7 @@ from cardynex_core.ml.evaluation import (
     create_comparison_table,
     evaluate_model,
 )
+from cardynex_core.ml.explainability import ShapExplainer
 from cardynex_core.ml.inference import CardiovascularPredictor
 from cardynex_core.ml.models import ModelRegistry, load_model, save_model
 from cardynex_core.ml.training import (
@@ -25,6 +26,7 @@ __all__ = [
     "load_model",
     "save_model",
     "CardiovascularPredictor",
+    "ShapExplainer",
     "evaluate_model",
     "create_comparison_table",
     "compute_feature_importance",

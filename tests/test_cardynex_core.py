@@ -187,7 +187,7 @@ class TestCardynexServiceIntegration(unittest.TestCase):
 
             # 6. Capabilities discovery
             caps = service.list_capabilities()
-            self.assertEqual(len(caps), 7)
+            self.assertEqual(len(caps), 9)
 
     def test_invalid_metrics_raises_value_error(self) -> None:
         bad = PatientMetrics(
@@ -195,6 +195,102 @@ class TestCardynexServiceIntegration(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             bad.validate()
+
+
+class TestShapExplainability(unittest.TestCase):
+    def test_individual_explanation_and_feature_contributions(self) -> None:
+        with CardynexService(db_path=":memory:") as service:
+            exp = service.explain_patient(
+                age=55,
+                sex=1,
+                blood_pressure=150,
+                cholesterol=260,
+                heart_rate=145,
+                exang=1,
+                oldpeak=2.5,
+                include_waterfall_image=False,
+            )
+            self.assertEqual(len(exp.contributions), 7)
+            self.assertAlmostEqual(exp.shap_sum, exp.predicted_probability, places=2)
+            # Contributions sorted by absolute SHAP descending
+            abs_vals = [c.abs_shap_value for c in exp.contributions]
+            self.assertEqual(abs_vals, sorted(abs_vals, reverse=True))
+            # Contribution percentages sum to ~100%
+            total_pct = sum(c.contribution_pct for c in exp.contributions)
+            self.assertAlmostEqual(total_pct, 100.0, delta=0.5)
+            # Waterfall steps connect continuously from base_value to final_value
+            self.assertEqual(len(exp.waterfall.steps), 7)
+            self.assertAlmostEqual(exp.waterfall.base_value, exp.base_value, places=5)
+            self.assertAlmostEqual(exp.waterfall.final_value, exp.shap_sum, places=4)
+            for idx in range(len(exp.waterfall.steps) - 1):
+                self.assertAlmostEqual(
+                    exp.waterfall.steps[idx].cumulative_end,
+                    exp.waterfall.steps[idx + 1].cumulative_start,
+                    places=5,
+                )
+            self.assertIsNone(exp.waterfall.image_base64)
+            self.assertIn("Predicted cardiovascular risk", exp.summary_text)
+            json.dumps(exp.to_dict())
+
+    def test_global_shap_importance_rankings(self) -> None:
+        import pandas as pd
+
+        with CardynexService(db_path=":memory:") as service:
+            report = service.get_shap_importance_rankings()
+            self.assertGreater(report.sample_count, 200)
+            self.assertEqual(len(report.importance_rankings), 7)
+            mean_abs = [r.mean_abs_shap for r in report.importance_rankings]
+            self.assertEqual(mean_abs, sorted(mean_abs, reverse=True))
+            self.assertEqual([r.rank for r in report.importance_rankings], list(range(1, 8)))
+            self.assertAlmostEqual(
+                sum(r.importance_pct for r in report.importance_rankings), 100.0, delta=0.5
+            )
+            json.dumps(report.to_dict())
+
+            # Also verify custom wearable batch DataFrame
+            batch_df = pd.DataFrame(
+                [
+                    {"age": 55, "sex": 1, "trestbps": 150, "chol": 260, "thalach": 145, "exang": 1, "oldpeak": 2.5},
+                    {"age": 42, "sex": 0, "trestbps": 120, "chol": 190, "thalach": 165, "exang": 0, "oldpeak": 0.2},
+                ]
+            )
+            batch_report = service.get_shap_importance_rankings(wearable_df=batch_df)
+            self.assertEqual(batch_report.sample_count, 2)
+            self.assertEqual(len(batch_report.importance_rankings), 7)
+
+    def test_waterfall_plot_png_and_svg_rendering(self) -> None:
+        import base64
+
+        with CardynexService(db_path=":memory:") as service:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                png_path = Path(tmpdir) / "waterfall.png"
+                exp = service.explain_patient(
+                    age=62,
+                    sex=1,
+                    blood_pressure=160,
+                    cholesterol=280,
+                    heart_rate=125,
+                    exang=1,
+                    oldpeak=3.0,
+                    include_waterfall_image=True,
+                    waterfall_output_path=png_path,
+                    image_format="png",
+                )
+                self.assertTrue(png_path.exists())
+                self.assertGreater(png_path.stat().st_size, 1000)
+                self.assertEqual(exp.waterfall.image_format, "png")
+                self.assertIsNotNone(exp.waterfall.image_base64)
+                raw_bytes = base64.b64decode(exp.waterfall.image_base64)
+                self.assertTrue(raw_bytes.startswith(b"\x89PNG"))
+
+                svg_path = Path(tmpdir) / "waterfall.svg"
+                svg_wf = service.render_waterfall_plot(
+                    exp, output_path=svg_path, image_format="svg", return_base64=True
+                )
+                self.assertTrue(svg_path.exists())
+                self.assertEqual(svg_wf.image_format, "svg")
+                self.assertIn("<svg", svg_path.read_text(encoding="utf-8"))
+                json.dumps(svg_wf.to_dict())
 
 
 if __name__ == "__main__":

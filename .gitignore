@@ -2,4 +2,5 @@
 database/users.db
 __pycache__/
 .venv/
+*.egg-info/
 .streamlit/secrets.toml

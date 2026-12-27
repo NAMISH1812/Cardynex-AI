@@ -24,16 +24,21 @@ from cardynex_core.config import (
     DEFAULT_DECISION_MODEL_PATH,
     DEFAULT_HAZARD_MODEL_PATH,
 )
+from cardynex_core.data.preprocessing import load_cleveland_dataset
 from cardynex_core.data.wearable import load_wearable_csv
+from cardynex_core.ml.explainability import ShapExplainer
 from cardynex_core.ml.inference import CardiovascularPredictor
 from cardynex_core.ml.models import ModelRegistry
 from cardynex_core.ml.training import TrainingPipelineResult, run_training_pipeline
 from cardynex_core.schemas import (
     AlertReport,
     AssistantResponse,
+    GlobalShapReport,
     HealthReport,
+    IndividualExplanation,
     PatientMetrics,
     RiskAssessment,
+    WaterfallPlotData,
     WearableBatchResult,
 )
 from cardynex_core.storage.repository import HealthRepository
@@ -61,6 +66,7 @@ class CardynexService:
             decision_model_path=decision_model_path,
         )
         self.predictor = CardiovascularPredictor(registry=self.registry)
+        self.explainer = ShapExplainer(registry=self.registry)
         self.repository = repository or HealthRepository(db_path=db_path)
         self.assistant = assistant_engine or HealthAssistantEngine()
 
@@ -249,7 +255,76 @@ class CardynexService:
         )
         if save_artifacts:
             self.registry.reload()
+            self.explainer.reset()
         return result
+
+    # -----------------------------
+    # Tool 8: Individual SHAP Explanation & Waterfall Plot
+    # -----------------------------
+
+    def explain_patient(
+        self,
+        age: float,
+        sex: int,
+        blood_pressure: float,
+        cholesterol: float,
+        heart_rate: float,
+        exang: int,
+        oldpeak: float,
+        include_waterfall_image: bool = False,
+        waterfall_output_path: Optional[Union[str, Path]] = None,
+        image_format: str = "png",
+        max_display: int = 7,
+    ) -> IndividualExplanation:
+        """Explain an individual cardiovascular risk prediction with SHAP values and waterfall data."""
+        metrics = PatientMetrics(
+            age=age,
+            sex=sex,
+            blood_pressure=blood_pressure,
+            cholesterol=cholesterol,
+            heart_rate=heart_rate,
+            exang=exang,
+            oldpeak=oldpeak,
+        )
+        return self.explainer.explain_individual(
+            metrics=metrics,
+            include_waterfall_image=include_waterfall_image,
+            output_path=waterfall_output_path,
+            image_format=image_format,
+            max_display=max_display,
+        )
+
+    def render_waterfall_plot(
+        self,
+        explanation: IndividualExplanation,
+        output_path: Optional[Union[str, Path]] = None,
+        image_format: str = "png",
+        max_display: int = 7,
+        return_base64: bool = True,
+    ) -> WaterfallPlotData:
+        """Render a headless SHAP waterfall plot image (PNG/SVG) from an IndividualExplanation."""
+        return self.explainer.render_waterfall_plot(
+            explanation=explanation,
+            output_path=output_path,
+            image_format=image_format,
+            max_display=max_display,
+            return_base64=return_base64,
+        )
+
+    # -----------------------------
+    # Tool 9: Global SHAP Importance Rankings
+    # -----------------------------
+
+    def get_shap_importance_rankings(
+        self,
+        dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
+        wearable_df: Optional[Any] = None,
+    ) -> GlobalShapReport:
+        """Compute global SHAP feature importance rankings over a wearable DataFrame or dataset."""
+        if wearable_df is not None:
+            return self.explainer.compute_importance_rankings(wearable_df)
+        df = load_cleveland_dataset(dataset_path)
+        return self.explainer.compute_importance_rankings(df)
 
     # -----------------------------
     # Skill Metadata Discovery (Agensi)
@@ -286,5 +361,13 @@ class CardynexService:
             {
                 "name": "train_and_evaluate",
                 "description": "Preprocess the Cleveland dataset, train hazard & decision ML models, and compute evaluation metrics, ROC-AUC, and feature importances.",
+            },
+            {
+                "name": "explain_patient",
+                "description": "Compute individual SHAP feature contributions, risk/protective drivers, and waterfall plot data (with optional headless PNG/SVG image).",
+            },
+            {
+                "name": "get_shap_importance_rankings",
+                "description": "Compute global SHAP feature importance rankings (mean |SHAP|) across the Cleveland dataset or a wearable batch.",
             },
         ]

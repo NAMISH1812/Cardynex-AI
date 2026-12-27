@@ -18,6 +18,7 @@ cardynex_core/
 │   ├── models.py            # Lazy-loading ModelRegistry & joblib persistence
 │   ├── training.py          # LogisticRegression, RandomForest, optional XGBoost, Decision RF pipeline
 │   ├── evaluation.py        # Accuracy, recall, F1, confusion matrix, ROC-AUC data, feature importance
+│   ├── explainability.py    # SHAP individual explanations, feature contributions, importance rankings & waterfall plots
 │   └── inference.py         # Single-patient, simulated live, and batch wearable inference
 ├── analytics/
 │   ├── risk.py              # Risk level, health status, and monitoring insight classification
@@ -57,13 +58,28 @@ with CardynexService(db_path=":memory:") as service:
     # 3. Simulated live monitoring
     live_readings = service.simulate_live_monitoring(count=3, seed=42)
 
-    # 4. Batch wearable CSV analysis
+    # 4. SHAP explainability: individual contributions, waterfall plot & global rankings
+    explanation = service.explain_patient(
+        age=55,
+        sex=1,
+        blood_pressure=150,
+        cholesterol=260,
+        heart_rate=145,
+        exang=1,
+        oldpeak=2.5,
+        include_waterfall_image=True,
+    )
+    print(explanation.summary_text)
+    rankings = service.get_shap_importance_rankings()
+    print(rankings.to_dict())
+
+    # 5. Batch wearable CSV analysis
     # batch = service.analyze_wearable_csv("path/to/wearable.csv")
 ```
 
 ## Agensi Skill Mapping
 
-`CardynexService.list_capabilities()` exposes the 7 core tool boundaries ready for Agensi skill registration:
+`CardynexService.list_capabilities()` exposes the 9 core tool boundaries ready for Agensi skill registration:
 
 | Capability | Method | Output |
 |---|---|---|
@@ -74,6 +90,8 @@ with CardynexService(db_path=":memory:") as service:
 | Alert analytics & safety | `get_alert_report(...)` / `export_alert_report_csv(...)` | `AlertReport` / CSV |
 | AI wellness guidance | `ask_health_assistant(...)` | `AssistantResponse` |
 | ML training & evaluation | `train_and_evaluate(...)` | `TrainingPipelineResult` |
+| SHAP individual explanation & waterfall | `explain_patient(...)` / `render_waterfall_plot(...)` | `IndividualExplanation` / `WaterfallPlotData` |
+| Global SHAP importance rankings | `get_shap_importance_rankings(...)` | `GlobalShapReport` |
 
 ## Running Tests
 

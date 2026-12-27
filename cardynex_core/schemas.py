@@ -193,3 +193,77 @@ class AssistantResponse(SerializableMixin):
     reply: str
     model: str
     error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class FeatureContribution(SerializableMixin):
+    """Individual SHAP contribution for a single input feature."""
+
+    feature: str
+    display_name: str
+    value: float
+    shap_value: float
+    abs_shap_value: float
+    direction: str  # "increases_risk", "decreases_risk", or "neutral"
+    contribution_pct: float
+
+
+@dataclass(frozen=True)
+class WaterfallStep(SerializableMixin):
+    """Single step in a cumulative SHAP waterfall breakdown."""
+
+    feature: str
+    display_name: str
+    feature_value: float
+    shap_value: float
+    cumulative_start: float
+    cumulative_end: float
+    direction: str
+
+
+@dataclass(frozen=True)
+class WaterfallPlotData(SerializableMixin):
+    """Frontend-independent waterfall plot specification with optional rendered image."""
+
+    base_value: float
+    final_value: float
+    steps: List[WaterfallStep]
+    image_base64: Optional[str] = None
+    image_format: Optional[str] = None
+    image_path: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class IndividualExplanation(SerializableMixin):
+    """Complete SHAP explainability breakdown for one patient prediction."""
+
+    metrics: PatientMetrics
+    base_value: float
+    predicted_probability: float
+    shap_sum: float
+    contributions: List[FeatureContribution]
+    top_risk_factors: List[FeatureContribution]
+    top_protective_factors: List[FeatureContribution]
+    waterfall: WaterfallPlotData
+    summary_text: str
+
+
+@dataclass(frozen=True)
+class FeatureImportanceRank(SerializableMixin):
+    """Global SHAP importance ranking for a single feature."""
+
+    rank: int
+    feature: str
+    display_name: str
+    mean_abs_shap: float
+    mean_shap: float
+    importance_pct: float
+
+
+@dataclass(frozen=True)
+class GlobalShapReport(SerializableMixin):
+    """Global SHAP feature importance rankings across a dataset or wearable batch."""
+
+    sample_count: int
+    base_value: float
+    importance_rankings: List[FeatureImportanceRank]

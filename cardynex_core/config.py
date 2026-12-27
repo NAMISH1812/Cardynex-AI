@@ -43,6 +43,17 @@ HAZARD_FEATURE_COLUMNS: Tuple[str, ...] = (
     "oldpeak",
 )
 
+# Human-readable clinical labels for SHAP explanations and reports
+FEATURE_DISPLAY_NAMES: Dict[str, str] = {
+    "age": "Age (years)",
+    "sex": "Sex (1=Male, 0=Female)",
+    "trestbps": "Resting Blood Pressure (mmHg)",
+    "chol": "Serum Cholesterol (mg/dL)",
+    "thalach": "Heart Rate (bpm)",
+    "exang": "Exercise-Induced Angina",
+    "oldpeak": "ST Depression (Oldpeak)",
+}
+
 # 4 features used by the decision intelligence model
 DECISION_FEATURE_COLUMNS: Tuple[str, ...] = (
     "heart_rate",
