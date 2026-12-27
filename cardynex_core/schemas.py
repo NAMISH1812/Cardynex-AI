@@ -354,3 +354,93 @@ class WearableAnalyticsReport(SerializableMixin):
     timestamp_source: str  # "provided" or "inferred"
     anomalies: AnomalyReport
     records: List[Dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class FoldMetrics(SerializableMixin):
+    """Metrics for a single cross-validation fold."""
+
+    fold: int
+    accuracy: float
+    sensitivity: float  # Recall / TPR
+    specificity: float  # TNR
+    f1: float
+    roc_auc: float
+    brier_score: float
+    confusion_matrix: List[List[int]]
+
+
+@dataclass(frozen=True)
+class CalibrationCurveData(SerializableMixin):
+    """Frontend-independent calibration curve coordinates and ECE."""
+
+    model_name: str
+    brier_score: float
+    expected_calibration_error: float
+    n_bins: int
+    strategy: str
+    mean_predicted_value: List[float]
+    fraction_of_positives: List[float]
+    bin_counts: List[int]
+    image_base64: Optional[str] = None
+    image_format: Optional[str] = None
+    image_path: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class CrossValidationSummary(SerializableMixin):
+    """Aggregated Stratified K-Fold CV metrics, ROC curve, and calibration for one model."""
+
+    model_name: str
+    n_splits: int
+    mean_accuracy: float
+    std_accuracy: float
+    mean_sensitivity: float
+    std_sensitivity: float
+    mean_specificity: float
+    std_specificity: float
+    mean_f1: float
+    std_f1: float
+    mean_roc_auc: float
+    std_roc_auc: float
+    mean_brier_score: float
+    std_brier_score: float
+    oof_sensitivity: float
+    oof_specificity: float
+    oof_roc_auc: float
+    oof_brier_score: float
+    roc_curve: Dict[str, Any]
+    calibration: CalibrationCurveData
+    folds: List[FoldMetrics]
+
+
+@dataclass(frozen=True)
+class LeakageCheckItem(SerializableMixin):
+    """Outcome of a single automated data leakage check."""
+
+    check_name: str
+    passed: bool
+    severity: str  # "info", "warning", "critical"
+    details: str
+    metrics: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class DataLeakageReport(SerializableMixin):
+    """Aggregate report of all automated data leakage checks."""
+
+    overall_passed: bool
+    checks_passed: int
+    checks_failed: int
+    checks: List[LeakageCheckItem]
+
+
+@dataclass(frozen=True)
+class ModelValidationReport(SerializableMixin):
+    """Complete clinical validation report: CV, sensitivity/specificity, ROC-AUC, Brier, calibration, leakage."""
+
+    dataset_rows: int
+    n_splits: int
+    models: List[CrossValidationSummary]
+    leakage_report: DataLeakageReport
+    recommended_model: str

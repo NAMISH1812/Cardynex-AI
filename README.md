@@ -19,6 +19,7 @@ cardynex_core/
 │   ├── training.py          # LogisticRegression, RandomForest, optional XGBoost, Decision RF pipeline
 │   ├── evaluation.py        # Accuracy, recall, F1, confusion matrix, ROC-AUC data, feature importance
 │   ├── explainability.py    # SHAP individual explanations, feature contributions, importance rankings & waterfall plots
+│   ├── validation.py        # Stratified K-Fold CV, sensitivity, specificity, ROC-AUC, Brier, calibration & leakage checks
 │   └── inference.py         # Single-patient, simulated live, and batch wearable inference
 ├── analytics/
 │   ├── risk.py              # Risk level, health status, and monitoring insight classification
@@ -81,7 +82,7 @@ with CardynexService(db_path=":memory:") as service:
 
 ## Agensi Skill Mapping
 
-`CardynexService.list_capabilities()` exposes the 11 core tool boundaries ready for Agensi skill registration:
+`CardynexService.list_capabilities()` exposes the 12 core tool boundaries ready for Agensi skill registration:
 
 | Capability | Method | Output |
 |---|---|---|
@@ -94,6 +95,7 @@ with CardynexService(db_path=":memory:") as service:
 | Alert analytics & safety | `get_alert_report(...)` / `export_alert_report_csv(...)` | `AlertReport` / CSV |
 | AI wellness guidance | `ask_health_assistant(...)` | `AssistantResponse` |
 | ML training & evaluation | `train_and_evaluate(...)` | `TrainingPipelineResult` |
+| Clinical CV, calibration & leakage audit | `validate_models(...)` / `check_data_leakage(...)` | `ModelValidationReport` / `DataLeakageReport` |
 | SHAP individual explanation & waterfall | `explain_patient(...)` / `render_waterfall_plot(...)` | `IndividualExplanation` / `WaterfallPlotData` |
 | Global SHAP importance rankings | `get_shap_importance_rankings(...)` | `GlobalShapReport` |
 

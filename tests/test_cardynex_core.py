@@ -187,7 +187,7 @@ class TestCardynexServiceIntegration(unittest.TestCase):
 
             # 6. Capabilities discovery
             caps = service.list_capabilities()
-            self.assertEqual(len(caps), 11)
+            self.assertEqual(len(caps), 12)
 
     def test_invalid_metrics_raises_value_error(self) -> None:
         bad = PatientMetrics(
@@ -384,6 +384,48 @@ class TestWearableAnalytics(unittest.TestCase):
                 self.assertFalse(report.completeness.has_timestamps)
                 self.assertEqual(len(report.daily_trends), 4)
                 self.assertGreaterEqual(len(report.weekly_trends), 1)
+                json.dumps(report.to_dict())
+
+
+class TestModelValidationAndLeakage(unittest.TestCase):
+    def test_cross_validation_calibration_and_leakage_checks(self) -> None:
+        with CardynexService(db_path=":memory:") as service:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                cal_png = Path(tmpdir) / "calibration.png"
+                report = service.validate_models(
+                    n_splits=5,
+                    n_bins=10,
+                    include_calibration_plot=True,
+                    calibration_output_path=cal_png,
+                    image_format="png",
+                )
+
+                self.assertGreater(report.dataset_rows, 250)
+                self.assertEqual(report.n_splits, 5)
+                self.assertEqual(len(report.models), 2)
+                self.assertIn(report.recommended_model, {"Logistic Regression", "Random Forest"})
+
+                for model_cv in report.models:
+                    self.assertEqual(len(model_cv.folds), 5)
+                    self.assertGreater(model_cv.mean_sensitivity, 0.5)
+                    self.assertGreater(model_cv.mean_specificity, 0.5)
+                    self.assertGreater(model_cv.mean_roc_auc, 0.7)
+                    self.assertGreaterEqual(model_cv.mean_brier_score, 0.0)
+                    self.assertLessEqual(model_cv.mean_brier_score, 0.35)
+                    self.assertGreater(len(model_cv.calibration.mean_predicted_value), 0)
+                    self.assertGreater(len(model_cv.calibration.fraction_of_positives), 0)
+                    self.assertIsNotNone(model_cv.calibration.image_base64)
+
+                self.assertTrue(cal_png.exists())
+                self.assertGreater(cal_png.stat().st_size, 1000)
+
+                # Verify all 6 data leakage checks ran and passed
+                leakage = report.leakage_report
+                self.assertEqual(len(leakage.checks), 6)
+                self.assertTrue(leakage.overall_passed)
+                self.assertEqual(leakage.checks_failed, 0)
+
+                # JSON serializable for Agensi skill output
                 json.dumps(report.to_dict())
 
 

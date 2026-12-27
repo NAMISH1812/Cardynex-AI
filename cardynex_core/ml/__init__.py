@@ -20,6 +20,14 @@ from cardynex_core.ml.training import (
     train_random_forest,
     train_xgboost,
 )
+from cardynex_core.ml.validation import (
+    compute_calibration_data,
+    compute_sensitivity_specificity,
+    cross_validate_model,
+    render_calibration_plot,
+    run_data_leakage_checks,
+    run_model_validation_suite,
+)
 
 __all__ = [
     "ModelRegistry",
@@ -40,4 +48,10 @@ __all__ = [
     "create_decision_dataset",
     "train_decision_model",
     "run_training_pipeline",
+    "compute_sensitivity_specificity",
+    "compute_calibration_data",
+    "render_calibration_plot",
+    "cross_validate_model",
+    "run_data_leakage_checks",
+    "run_model_validation_suite",
 ]

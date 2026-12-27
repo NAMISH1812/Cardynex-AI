@@ -35,12 +35,15 @@ from cardynex_core.ml.explainability import ShapExplainer
 from cardynex_core.ml.inference import CardiovascularPredictor
 from cardynex_core.ml.models import ModelRegistry
 from cardynex_core.ml.training import TrainingPipelineResult, run_training_pipeline
+from cardynex_core.ml.validation import run_data_leakage_checks, run_model_validation_suite
 from cardynex_core.schemas import (
     AlertReport,
     AssistantResponse,
+    DataLeakageReport,
     GlobalShapReport,
     HealthReport,
     IndividualExplanation,
+    ModelValidationReport,
     PatientMetrics,
     RiskAssessment,
     WaterfallPlotData,
@@ -375,6 +378,38 @@ class CardynexService:
         return self.explainer.compute_importance_rankings(df)
 
     # -----------------------------
+    # Tool 10: Clinical Model Validation, Calibration & Data Leakage Audit
+    # -----------------------------
+
+    def validate_models(
+        self,
+        dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
+        n_splits: int = 5,
+        n_bins: int = 10,
+        include_xgboost: bool = False,
+        include_calibration_plot: bool = False,
+        calibration_output_path: Optional[Union[str, Path]] = None,
+        image_format: str = "png",
+    ) -> ModelValidationReport:
+        """Run Stratified K-Fold CV (sensitivity, specificity, ROC-AUC, Brier), calibration, and data leakage checks."""
+        return run_model_validation_suite(
+            dataset_path=dataset_path,
+            n_splits=n_splits,
+            n_bins=n_bins,
+            include_xgboost=include_xgboost,
+            include_calibration_plot=include_calibration_plot,
+            calibration_output_path=calibration_output_path,
+            image_format=image_format,
+        )
+
+    def check_data_leakage(
+        self,
+        dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
+    ) -> DataLeakageReport:
+        """Run automated data leakage checks on the dataset split and preprocessing pipeline."""
+        return run_data_leakage_checks(dataset_path=dataset_path)
+
+    # -----------------------------
     # Skill Metadata Discovery (Agensi)
     # -----------------------------
 
@@ -425,5 +460,9 @@ class CardynexService:
             {
                 "name": "compute_wearable_analytics",
                 "description": "Compute wearable data completeness scores, rolling averages, daily/weekly trends, and statistical anomalies (Z-score & IQR) from CSV or JSON.",
+            },
+            {
+                "name": "validate_models",
+                "description": "Run Stratified K-Fold cross-validation (sensitivity, specificity, ROC-AUC, Brier score), calibration curves, and automated data leakage checks.",
             },
         ]
