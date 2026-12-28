@@ -9,10 +9,11 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
+import numpy as np
 import pandas as pd
 
 from cardynex_core.config import HAZARD_FEATURE_COLUMNS
-from cardynex_core.schemas import PatientMetrics
+from cardynex_core.schemas import MissingClinicalFeaturesError, PatientMetrics
 
 # Friendly alias mapping so JSON/CSV wearable payloads can use either clinical
 # Cleveland column names or human-readable vital names.
@@ -45,31 +46,46 @@ def normalize_wearable_columns(df: pd.DataFrame) -> pd.DataFrame:
     return renamed
 
 
-def clean_wearable_dataframe(df: pd.DataFrame) -> Tuple[pd.DataFrame, int]:
-    """Validate required wearable columns, coerce numeric types, and drop invalid rows.
+def clean_wearable_dataframe(
+    df: pd.DataFrame,
+    strict: bool = False,
+) -> Tuple[pd.DataFrame, int]:
+    """Validate required wearable columns, coerce numeric types, and reject or drop invalid rows.
 
-    Returns:
-        Tuple of (cleaned_dataframe, dropped_row_count).
-
-    Raises:
-        ValueError: If required columns are missing or no valid rows remain.
+    When `strict=True`, raises `MissingClinicalFeaturesError` if any row contains a
+    missing, non-numeric, or non-finite value in any required column.
+    When `strict=False` (default), drops incomplete rows so no incomplete row ever
+    reaches inference, and raises `MissingClinicalFeaturesError` if no valid rows remain.
     """
     cleaned = normalize_wearable_columns(df)
     required = list(HAZARD_FEATURE_COLUMNS)
     missing = [col for col in required if col not in cleaned.columns]
     if missing:
-        raise ValueError(f"Missing required wearable columns: {', '.join(missing)}")
+        raise MissingClinicalFeaturesError(missing, context="wearable batch prediction")
 
     initial_count = len(cleaned)
+    missing_value_cols: List[str] = []
 
     for col in required:
         cleaned[col] = pd.to_numeric(cleaned[col], errors="coerce")
+        # Treat +/-inf as invalid/missing
+        cleaned.loc[~np.isfinite(cleaned[col]), col] = np.nan
+        if cleaned[col].isna().any():
+            missing_value_cols.append(col)
+
+    if strict and missing_value_cols:
+        raise MissingClinicalFeaturesError(
+            missing_value_cols, context="strict wearable batch prediction"
+        )
 
     cleaned = cleaned.dropna(subset=required).reset_index(drop=True)
     dropped = initial_count - len(cleaned)
 
     if len(cleaned) == 0:
-        raise ValueError("No valid rows remaining after cleaning wearable data.")
+        raise MissingClinicalFeaturesError(
+            missing_value_cols or required,
+            context="wearable batch prediction (no valid rows remaining)",
+        )
 
     return cleaned, dropped
 

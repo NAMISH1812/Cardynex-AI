@@ -246,38 +246,38 @@ class CardynexService:
         self,
         source: Union[str, Path, io.IOBase],
         is_csv_content: bool = False,
+        strict: bool = False,
     ) -> WearableBatchResult:
         """Clean and analyze a wearable CSV file or raw CSV payload."""
-        df, dropped = load_wearable_csv(source, is_csv_content=is_csv_content)
-        result = self.predictor.predict_wearable_batch(df)
-        if dropped > 0:
-            # Preserve total dropped rows from initial CSV load
-            summary = result.summary
-            from dataclasses import replace
-
-            result = replace(
-                result,
-                summary=replace(summary, dropped_rows=summary.dropped_rows + dropped),
-            )
-        return result
+        raw_df = load_raw_wearable_data(
+            source, input_format="csv", is_raw_content=is_csv_content
+        )
+        return self.predictor.predict_wearable_batch(raw_df, strict=strict)
 
     def analyze_wearable_json(
         self,
         source: Union[str, Path, io.IOBase, Dict[str, Any], List[Dict[str, Any]]],
         is_json_content: bool = False,
+        strict: bool = False,
     ) -> WearableBatchResult:
         """Clean and analyze wearable telemetry from a JSON file, JSON string, or Python list/dict."""
-        df, dropped = load_wearable_json(source, is_json_content=is_json_content)
-        result = self.predictor.predict_wearable_batch(df)
-        if dropped > 0:
-            summary = result.summary
-            from dataclasses import replace
+        raw_df = load_raw_wearable_data(
+            source, input_format="json", is_raw_content=is_json_content
+        )
+        return self.predictor.predict_wearable_batch(raw_df, strict=strict)
 
-            result = replace(
-                result,
-                summary=replace(summary, dropped_rows=summary.dropped_rows + dropped),
-            )
-        return result
+    def analyze_clinical_batch(
+        self,
+        source: Union[str, Path, io.IOBase, Any],
+        input_format: str = "auto",
+        is_raw_content: bool = False,
+        strict: bool = True,
+    ) -> WearableBatchResult:
+        """Validate all 13 clinical features and run batch Clinical Soft-Voting Ensemble predictions."""
+        raw_df = load_raw_wearable_data(
+            source, input_format=input_format, is_raw_content=is_raw_content
+        )
+        return self.predictor.predict_clinical_batch(raw_df, strict=strict)
 
     def compute_wearable_analytics(
         self,

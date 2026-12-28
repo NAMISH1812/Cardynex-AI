@@ -3,7 +3,29 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional
+import math
+from typing import Any, Dict, List, Optional, Sequence
+
+
+class MissingClinicalFeaturesError(ValueError):
+    """Raised when one or more required clinical/wearable features are missing or non-finite."""
+
+    def __init__(self, missing_features: Sequence[str], context: str = "prediction") -> None:
+        self.missing_features = list(missing_features)
+        joined = ", ".join(self.missing_features)
+        super().__init__(
+            f"Cannot perform cardiovascular {context}: missing or invalid required features: {joined}"
+        )
+
+
+def _is_missing_numeric(value: Any) -> bool:
+    if value is None or isinstance(value, bool):
+        return True
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return True
+    return not math.isfinite(num)
 
 
 class SerializableMixin:
@@ -26,6 +48,19 @@ class PatientMetrics(SerializableMixin):
     oldpeak: float  # ST depression induced by exercise
 
     def validate(self) -> None:
+        required_fields = (
+            ("age", self.age),
+            ("sex", self.sex),
+            ("blood_pressure", self.blood_pressure),
+            ("cholesterol", self.cholesterol),
+            ("heart_rate", self.heart_rate),
+            ("exang", self.exang),
+            ("oldpeak", self.oldpeak),
+        )
+        missing = [name for name, val in required_fields if _is_missing_numeric(val)]
+        if missing:
+            raise MissingClinicalFeaturesError(missing, context="wearable prediction")
+
         if self.age <= 0 or self.age > 130:
             raise ValueError(f"age must be in (0, 130], got {self.age}")
         if self.sex not in (0, 1):
@@ -56,7 +91,11 @@ class PatientMetrics(SerializableMixin):
     @classmethod
     def from_cleveland_dict(cls, row: Dict[str, Any]) -> "PatientMetrics":
         """Construct from Cleveland/wearable column names (trestbps, chol, thalach)."""
-        return cls(
+        required_keys = ("age", "sex", "trestbps", "chol", "thalach", "exang", "oldpeak")
+        missing = [k for k in required_keys if k not in row or _is_missing_numeric(row[k])]
+        if missing:
+            raise MissingClinicalFeaturesError(missing, context="wearable prediction")
+        metrics = cls(
             age=float(row["age"]),
             sex=int(row["sex"]),
             blood_pressure=float(row["trestbps"]),
@@ -65,6 +104,8 @@ class PatientMetrics(SerializableMixin):
             exang=int(row["exang"]),
             oldpeak=float(row["oldpeak"]),
         )
+        metrics.validate()
+        return metrics
 
 
 @dataclass(frozen=True)
@@ -86,9 +127,92 @@ class ClinicalPatientMetrics(SerializableMixin):
     thal: float  # Thalassemia test result (3, 6, 7)
 
     def validate(self) -> None:
+        required_fields = (
+            ("age", self.age),
+            ("sex", self.sex),
+            ("cp", self.cp),
+            ("blood_pressure", self.blood_pressure),
+            ("cholesterol", self.cholesterol),
+            ("fbs", self.fbs),
+            ("restecg", self.restecg),
+            ("heart_rate", self.heart_rate),
+            ("exang", self.exang),
+            ("oldpeak", self.oldpeak),
+            ("slope", self.slope),
+            ("ca", self.ca),
+            ("thal", self.thal),
+        )
+        missing = [name for name, val in required_fields if _is_missing_numeric(val)]
+        if missing:
+            raise MissingClinicalFeaturesError(missing, context="clinical prediction")
+
         self.to_wearable_metrics().validate()
+        if self.cp not in (1, 2, 3, 4):
+            raise ValueError(f"cp must be in {{1, 2, 3, 4}}, got {self.cp}")
         if self.fbs not in (0, 1):
             raise ValueError(f"fbs must be 0 or 1, got {self.fbs}")
+        if self.restecg not in (0, 1, 2):
+            raise ValueError(f"restecg must be in {{0, 1, 2}}, got {self.restecg}")
+        if self.slope not in (1, 2, 3):
+            raise ValueError(f"slope must be in {{1, 2, 3}}, got {self.slope}")
+        if self.ca not in (0, 1, 2, 3):
+            raise ValueError(f"ca must be in {{0, 1, 2, 3}}, got {self.ca}")
+        if self.thal not in (3, 6, 7):
+            raise ValueError(f"thal must be in {{3, 6, 7}}, got {self.thal}")
+
+    @classmethod
+    def from_clinical_dict(cls, row: Dict[str, Any]) -> "ClinicalPatientMetrics":
+        """Construct from a 13-feature clinical dict, rejecting any missing or NaN fields."""
+        key_aliases = {
+            "age": ("age",),
+            "sex": ("sex",),
+            "cp": ("cp",),
+            "blood_pressure": ("blood_pressure", "trestbps"),
+            "cholesterol": ("cholesterol", "chol"),
+            "fbs": ("fbs",),
+            "restecg": ("restecg",),
+            "heart_rate": ("heart_rate", "thalach"),
+            "exang": ("exang",),
+            "oldpeak": ("oldpeak",),
+            "slope": ("slope",),
+            "ca": ("ca",),
+            "thal": ("thal",),
+        }
+        resolved: Dict[str, Any] = {}
+        missing: List[str] = []
+        for field_name, candidates in key_aliases.items():
+            val = None
+            found = False
+            for k in candidates:
+                if k in row:
+                    val = row[k]
+                    found = True
+                    break
+            if not found or _is_missing_numeric(val):
+                missing.append(field_name)
+            else:
+                resolved[field_name] = val
+
+        if missing:
+            raise MissingClinicalFeaturesError(missing, context="clinical prediction")
+
+        metrics = cls(
+            age=float(resolved["age"]),
+            sex=int(resolved["sex"]),
+            cp=int(resolved["cp"]),
+            blood_pressure=float(resolved["blood_pressure"]),
+            cholesterol=float(resolved["cholesterol"]),
+            fbs=int(resolved["fbs"]),
+            restecg=int(resolved["restecg"]),
+            heart_rate=float(resolved["heart_rate"]),
+            exang=int(resolved["exang"]),
+            oldpeak=float(resolved["oldpeak"]),
+            slope=int(resolved["slope"]),
+            ca=float(resolved["ca"]),
+            thal=float(resolved["thal"]),
+        )
+        metrics.validate()
+        return metrics
 
     def to_wearable_metrics(self) -> PatientMetrics:
         return PatientMetrics(

@@ -621,5 +621,99 @@ class TestCalibrationComparison(unittest.TestCase):
             json.dumps(report.to_dict())
 
 
+class TestMissingClinicalFeaturePrevention(unittest.TestCase):
+    def test_single_patient_wearable_and_clinical_reject_missing_or_nan(self) -> None:
+        from cardynex_core import ClinicalPatientMetrics, MissingClinicalFeaturesError
+
+        with CardynexService() as service:
+            # Wearable prediction rejects NaN / None / inf
+            with self.assertRaises(MissingClinicalFeaturesError) as ctx_w:
+                service.assess_patient(
+                    age=55, sex=1, blood_pressure=float("nan"), cholesterol=240,
+                    heart_rate=140, exang=0, oldpeak=1.2,
+                )
+            self.assertIn("blood_pressure", ctx_w.exception.missing_features)
+
+            with self.assertRaises(MissingClinicalFeaturesError) as ctx_inf:
+                service.assess_patient(
+                    age=55, sex=1, blood_pressure=130, cholesterol=float("inf"),
+                    heart_rate=140, exang=0, oldpeak=1.2,
+                )
+            self.assertIn("cholesterol", ctx_inf.exception.missing_features)
+
+            # Clinical prediction rejects missing/NaN clinical-only features (cp, ca, thal)
+            with self.assertRaises(MissingClinicalFeaturesError) as ctx_c:
+                service.assess_clinical_patient(
+                    age=55, sex=1, cp=4, blood_pressure=150, cholesterol=260,
+                    fbs=0, restecg=2, heart_rate=145, exang=1, oldpeak=2.5,
+                    slope=2, ca=float("nan"), thal=None,  # type: ignore[arg-type]
+                )
+            self.assertIn("ca", ctx_c.exception.missing_features)
+            self.assertIn("thal", ctx_c.exception.missing_features)
+
+            # Dict constructors reject missing keys
+            with self.assertRaises(MissingClinicalFeaturesError):
+                ClinicalPatientMetrics.from_clinical_dict({"age": 55, "sex": 1, "trestbps": 140})
+
+            # SHAP explanation also blocks NaN features
+            with self.assertRaises(MissingClinicalFeaturesError):
+                service.explain_patient(
+                    age=55, sex=1, blood_pressure=140, cholesterol=240,
+                    heart_rate=140, exang=0, oldpeak=float("nan"),
+                )
+
+    def test_batch_wearable_and_clinical_prevent_missing_feature_predictions(self) -> None:
+        from cardynex_core import MissingClinicalFeaturesError
+
+        with CardynexService() as service:
+            # Missing required column in wearable CSV
+            bad_csv = "age,sex,trestbps,chol,thalach,exang\n55,1,150,260,145,1\n"
+            with self.assertRaises(MissingClinicalFeaturesError) as ctx_col:
+                service.analyze_wearable_csv(bad_csv, is_csv_content=True)
+            self.assertIn("oldpeak", ctx_col.exception.missing_features)
+
+            # Strict wearable JSON rejects any row with missing value
+            incomplete_json = [
+                {"age": 55, "sex": 1, "trestbps": 150, "chol": 260, "thalach": 145, "exang": 1, "oldpeak": 2.5},
+                {"age": 50, "sex": 0, "trestbps": None, "chol": 210, "thalach": 150, "exang": 0, "oldpeak": 0.5},
+            ]
+            with self.assertRaises(MissingClinicalFeaturesError) as ctx_strict:
+                service.analyze_wearable_json(incomplete_json, strict=True)
+            self.assertIn("trestbps", ctx_strict.exception.missing_features)
+
+            # Clinical batch rejects 7-feature wearable data (missing cp, fbs, restecg, slope, ca, thal)
+            wearable_only = [
+                {"age": 55, "sex": 1, "trestbps": 150, "chol": 260, "thalach": 145, "exang": 1, "oldpeak": 2.5},
+            ]
+            with self.assertRaises(MissingClinicalFeaturesError) as ctx_cb:
+                service.analyze_clinical_batch(wearable_only)
+            self.assertIn("cp", ctx_cb.exception.missing_features)
+            self.assertIn("thal", ctx_cb.exception.missing_features)
+
+            # Clinical batch rejects NaN value in required clinical column
+            clinical_with_nan = [
+                {
+                    "age": 55, "sex": 1, "cp": 4, "trestbps": 150, "chol": 260,
+                    "fbs": 0, "restecg": 2, "thalach": 145, "exang": 1,
+                    "oldpeak": 2.5, "slope": 2, "ca": None, "thal": 7,
+                }
+            ]
+            with self.assertRaises(MissingClinicalFeaturesError) as ctx_cnan:
+                service.analyze_clinical_batch(clinical_with_nan)
+            self.assertIn("ca", ctx_cnan.exception.missing_features)
+
+            # Complete 13-feature clinical batch succeeds
+            complete_clinical = [
+                {
+                    "age": 55, "sex": 1, "cp": 4, "trestbps": 150, "chol": 260,
+                    "fbs": 0, "restecg": 2, "thalach": 145, "exang": 1,
+                    "oldpeak": 2.5, "slope": 2, "ca": 1, "thal": 7,
+                }
+            ]
+            res = service.analyze_clinical_batch(complete_clinical)
+            self.assertEqual(res.summary.total_records, 1)
+            self.assertEqual(res.summary.dropped_rows, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
