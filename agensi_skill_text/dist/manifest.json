@@ -1,0 +1,29 @@
+{
+  "skill_name": "cardynex-cardiovascular-ai-text",
+  "version": "0.1.0",
+  "built_at": "2026-12-28T12:14:25.624238+00:00",
+  "text_only": true,
+  "third_party_dependencies_required": false,
+  "decision_rf_excluded": true,
+  "automated_recommendations_excluded": true,
+  "total_characters": 4647411,
+  "char_limit_pct": 77.46,
+  "archive_path": "agensi_skill_text/dist/cardynex-agensi-text-skill.zip",
+  "archive_size_bytes": 1144141,
+  "archive_size_kb": 1117.33,
+  "archive_size_mb": 1.091,
+  "file_count": 10,
+  "sha256": "31d6078e154a3fea1805347e9d29e6b3e203d571360e57578be37654fdb72bba",
+  "per_file_chars": {
+    "SKILL.md": 5331,
+    "scripts/wearable_predict.py": 8498,
+    "scripts/clinical_predict.py": 2294797,
+    "scripts/wearable_analytics.py": 19223,
+    "scripts/shap_explain.py": 2310229,
+    "scripts/generate_report.py": 7412,
+    "samples/sample_clinical_patient.json": 205,
+    "samples/sample_report_input.json": 265,
+    "samples/sample_wearable_batch.json": 1323,
+    "samples/sample_wearable_patient.json": 128
+  }
+}

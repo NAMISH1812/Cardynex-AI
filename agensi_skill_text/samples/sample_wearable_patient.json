@@ -1,0 +1,9 @@
+{
+  "age": 55,
+  "sex": 1,
+  "blood_pressure": 150,
+  "cholesterol": 260,
+  "heart_rate": 145,
+  "exang": 1,
+  "oldpeak": 2.5
+}

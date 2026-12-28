@@ -1,0 +1,9 @@
+{
+  "patient_id": "synthetic_subject_01",
+  "title": "Cardynex AI — Synthetic Cardiovascular Analytics Report",
+  "prediction": {
+    "model": "Wearable Logistic Regression (Platt-calibrated, 5 folds)",
+    "risk_probability": 0.875,
+    "predicted_class": 1
+  }
+}

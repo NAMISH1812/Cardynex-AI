@@ -1,0 +1,15 @@
+{
+  "rolling_windows": [3, 7],
+  "z_threshold": 2.0,
+  "iqr_multiplier": 1.5,
+  "records": [
+    {"timestamp": "2026-12-14T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 120, "cholesterol": 200, "heart_rate": 72, "exang": 0, "oldpeak": 0.4},
+    {"timestamp": "2026-12-15T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 124, "cholesterol": 205, "heart_rate": 76, "exang": 0, "oldpeak": 0.5},
+    {"timestamp": "2026-12-16T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 125, "cholesterol": 206, "heart_rate": 78, "exang": 0, "oldpeak": 0.5},
+    {"timestamp": "2026-12-17T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 126, "cholesterol": 208, "heart_rate": 77, "exang": 0, "oldpeak": 0.6},
+    {"timestamp": "2026-12-21T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 128, "cholesterol": 210, "heart_rate": 80, "exang": 0, "oldpeak": 0.6},
+    {"timestamp": "2026-12-22T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 129, "cholesterol": 212, "heart_rate": 82, "exang": 0, "oldpeak": 0.7},
+    {"timestamp": "2026-12-23T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 130, "cholesterol": 214, "heart_rate": 81, "exang": 0, "oldpeak": 0.7},
+    {"timestamp": "2026-12-24T08:00:00Z", "age": 52, "sex": 1, "blood_pressure": 210, "cholesterol": 340, "heart_rate": 195, "exang": 1, "oldpeak": 3.5}
+  ]
+}
