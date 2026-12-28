@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import (
@@ -19,6 +20,7 @@ from sklearn.ensemble import (
 )
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, PowerTransformer
 
@@ -76,7 +78,11 @@ def train_random_forest(
 def train_wearable_logistic_regression(
     X_train_raw: Union[np.ndarray, pd.DataFrame],
     y_train: Union[pd.Series, np.ndarray],
-) -> Pipeline:
+    calibrate: bool = True,
+    calibration_method: str = "sigmoid",
+    cv_splits: int = 5,
+    random_state: int = 42,
+) -> Any:
     """Train the primary Wearable-Mode Balanced Logistic Regression pipeline (7 raw vitals).
 
     Pipeline stages (fitted strictly on X_train):
@@ -84,6 +90,7 @@ def train_wearable_logistic_regression(
     2. Row-level cardiovascular feature engineering (+4 domain features)
     3. Yeo-Johnson PowerTransformer scaling
     4. Balanced Logistic Regression
+    5. Platt Scaling (`CalibratedClassifierCV(method='sigmoid')`) when `calibrate=True`
     """
     X_arr = (
         X_train_raw.to_numpy(dtype=float)
@@ -98,7 +105,18 @@ def train_wearable_logistic_regression(
             ("model", LogisticRegression(class_weight="balanced", max_iter=1000)),
         ]
     )
-    pipeline.fit(X_arr, np.asarray(y_train, dtype=int))
+    y_arr = np.asarray(y_train, dtype=int)
+    if calibrate:
+        cv = StratifiedKFold(n_splits=cv_splits, shuffle=True, random_state=random_state)
+        calibrated = CalibratedClassifierCV(
+            estimator=pipeline,
+            method=calibration_method,
+            cv=cv,
+        )
+        calibrated.fit(X_arr, y_arr)
+        return calibrated
+
+    pipeline.fit(X_arr, y_arr)
     return pipeline
 
 
@@ -162,7 +180,10 @@ def train_clinical_soft_voting_ensemble(
     X_train_df: pd.DataFrame,
     y_train: Union[pd.Series, np.ndarray],
     random_state: int = 42,
-) -> Pipeline:
+    calibrate: bool = True,
+    calibration_method: str = "sigmoid",
+    cv_splits: int = 5,
+) -> Any:
     """Train the primary Full Clinical-Mode 5-model Soft-Voting Ensemble pipeline (13 clinical features).
 
     Pipeline stages (fitted strictly on X_train_df):
@@ -171,6 +192,7 @@ def train_clinical_soft_voting_ensemble(
        - Numeric columns: Median imputation + Yeo-Johnson PowerTransformer
        - Categorical columns (`cp`, `restecg`, `slope`, `thal`): Most-frequent imputation + OneHotEncoder
     3. Soft-Voting Ensemble (LR + LDA + RandomForest + ExtraTrees + GradientBoosting)
+    4. Platt Scaling (`CalibratedClassifierCV(method='sigmoid')`) when `calibrate=True`
     """
     enriched_cols = list(engineer_cardiovascular_features(X_train_df.iloc[:1]).columns)
     cat_cols = [c for c in CLINICAL_CATEGORICAL_COLUMNS if c in enriched_cols]
@@ -242,7 +264,19 @@ def train_clinical_soft_voting_ensemble(
             ("model", ensemble),
         ]
     )
-    pipeline.fit(X_train_df[list(CLINICAL_FEATURE_COLUMNS)], np.asarray(y_train, dtype=int))
+    X_fit = X_train_df[list(CLINICAL_FEATURE_COLUMNS)]
+    y_arr = np.asarray(y_train, dtype=int)
+    if calibrate:
+        cv = StratifiedKFold(n_splits=cv_splits, shuffle=True, random_state=random_state)
+        calibrated = CalibratedClassifierCV(
+            estimator=pipeline,
+            method=calibration_method,
+            cv=cv,
+        )
+        calibrated.fit(X_fit, y_arr)
+        return calibrated
+
+    pipeline.fit(X_fit, y_arr)
     return pipeline
 
 
@@ -369,13 +403,21 @@ def run_training_pipeline(
     )
 
     wearable_lr_pipeline = train_wearable_logistic_regression(
-        wearable_ds.X_train_original, wearable_ds.y_train
+        wearable_ds.X_train_original,
+        wearable_ds.y_train,
+        calibrate=True,
+        calibration_method="sigmoid",
+        random_state=random_state,
     )
     rf_model = train_random_forest(
         wearable_ds.X_train, wearable_ds.y_train, random_state=random_state
     )
     clinical_ensemble_pipeline = train_clinical_soft_voting_ensemble(
-        clinical_ds.X_train_original, clinical_ds.y_train, random_state=random_state
+        clinical_ds.X_train_original,
+        clinical_ds.y_train,
+        random_state=random_state,
+        calibrate=True,
+        calibration_method="sigmoid",
     )
 
     X_test_w = wearable_ds.X_test_original.to_numpy(dtype=float)
@@ -438,9 +480,14 @@ def run_training_pipeline(
 
     feature_importance = compute_feature_importance(rf_model, wearable_ds.feature_names)
 
-    risk_probabilities = generate_risk_probabilities(wearable_lr_pipeline, X_test_w)
-    decision_labels = generate_decision_labels(risk_probabilities)
-    decision_features = create_decision_dataset(wearable_ds.X_test_original, risk_probabilities)
+    # Train decision model strictly on training-split risk probabilities so the holdout split remains evaluation-only
+    train_risk_probabilities = generate_risk_probabilities(
+        wearable_lr_pipeline, wearable_ds.X_train_original.to_numpy(dtype=float)
+    )
+    decision_labels = generate_decision_labels(train_risk_probabilities)
+    decision_features = create_decision_dataset(
+        wearable_ds.X_train_original, train_risk_probabilities
+    )
     decision_model = train_decision_model(
         decision_features, decision_labels, random_state=random_state
     )
