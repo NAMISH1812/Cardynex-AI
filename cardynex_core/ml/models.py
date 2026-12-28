@@ -56,19 +56,19 @@ class ModelRegistry:
         self._decision_model = decision_model
 
     def _train_fallback_models(self) -> None:
-        """Train equivalent in-memory hazard and decision models when pickle ABI mismatches."""
+        """Train equivalent in-memory Soft-Voting Ensemble and decision models when pickle ABI mismatches."""
         from cardynex_core.data.preprocessing import preprocess_dataset
         from cardynex_core.ml.training import (
             create_decision_dataset,
             generate_decision_labels,
             generate_risk_probabilities,
             train_decision_model,
-            train_random_forest,
+            train_soft_voting_ensemble,
         )
 
         dataset = preprocess_dataset(dataset_path=self.dataset_path, random_state=42)
-        hazard = train_random_forest(
-            dataset.X_train_original.to_numpy(dtype=float),
+        hazard = train_soft_voting_ensemble(
+            dataset.X_train_original,
             dataset.y_train,
             random_state=42,
         )

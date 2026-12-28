@@ -20,6 +20,7 @@ from sklearn.ensemble import (
     RandomForestClassifier,
     VotingClassifier,
 )
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -188,18 +189,26 @@ def _build_preprocessor(
     """Build a leakage-free sklearn preprocessor fitted strictly inside each CV fold."""
     cat_cols = [c for c in categorical_columns if c in columns]
     num_cols = [c for c in columns if c not in cat_cols]
+    num_pipe = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            ("power", PowerTransformer(method="yeo-johnson")),
+        ]
+    )
     if cat_cols:
-        return ColumnTransformer(
-            transformers=[
-                ("num", PowerTransformer(method="yeo-johnson"), num_cols),
-                (
-                    "cat",
-                    OneHotEncoder(handle_unknown="ignore", sparse_output=False),
-                    cat_cols,
-                ),
+        cat_pipe = Pipeline(
+            steps=[
+                ("imputer", SimpleImputer(strategy="most_frequent")),
+                ("ohe", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
             ]
         )
-    return PowerTransformer(method="yeo-johnson")
+        return ColumnTransformer(
+            transformers=[
+                ("num", num_pipe, num_cols),
+                ("cat", cat_pipe, cat_cols),
+            ]
+        )
+    return num_pipe
 
 
 def _tune_threshold_in_fold(
@@ -394,9 +403,13 @@ def run_data_leakage_checks(
         )
     )
 
-    # 2. Exact duplicate overlap between train and test splits
-    train_tuples = set(map(tuple, ds.X_train_original.to_numpy(dtype=float)))
-    test_tuples = set(map(tuple, ds.X_test_original.to_numpy(dtype=float)))
+    # 2. Exact duplicate overlap between train and test splits (NaN-safe)
+    train_tuples = set(
+        map(tuple, ds.X_train_original.fillna(-999999.0).to_numpy(dtype=float))
+    )
+    test_tuples = set(
+        map(tuple, ds.X_test_original.fillna(-999999.0).to_numpy(dtype=float))
+    )
     overlap = train_tuples.intersection(test_tuples)
     checks.append(
         LeakageCheckItem(
@@ -412,8 +425,13 @@ def run_data_leakage_checks(
         )
     )
 
-    # 3. Scaler isolation check (scaler must be fit ONLY on X_train)
-    expected_train_mean = ds.X_train_original.to_numpy(dtype=float).mean(axis=0)
+    # 3. Scaler isolation check (imputer + scaler must be fit ONLY on X_train)
+    train_for_scaler = (
+        ds.imputer.transform(ds.X_train_original)
+        if ds.imputer is not None
+        else ds.X_train_original.to_numpy(dtype=float)
+    )
+    expected_train_mean = train_for_scaler.mean(axis=0)
     mean_max_diff = float(np.max(np.abs(ds.scaler.mean_ - expected_train_mean)))
     n_seen_matches = int(ds.scaler.n_samples_seen_) == len(ds.X_train_original)
     scaler_ok = n_seen_matches and mean_max_diff < 1e-8
@@ -423,7 +441,7 @@ def run_data_leakage_checks(
             passed=scaler_ok,
             severity="critical" if not scaler_ok else "info",
             details=(
-                "StandardScaler was fitted strictly on X_train with zero test-set leakage."
+                "Imputer and StandardScaler were fitted strictly on X_train with zero test-set leakage."
                 if scaler_ok
                 else "Scaler statistics do not match X_train alone (possible preprocessing leakage)."
             ),
@@ -442,8 +460,11 @@ def run_data_leakage_checks(
     feature_corrs: Dict[str, float] = {}
     for col in ds.feature_names:
         vals = full_X[col].to_numpy(dtype=float)
-        corr = float(np.corrcoef(vals, full_y)[0, 1]) if np.std(vals) > 0 else 0.0
-        auc = float(roc_auc_score(full_y, vals))
+        valid_mask = np.isfinite(vals)
+        v_clean = vals[valid_mask]
+        y_clean = full_y[valid_mask]
+        corr = float(np.corrcoef(v_clean, y_clean)[0, 1]) if np.std(v_clean) > 0 else 0.0
+        auc = float(roc_auc_score(y_clean, v_clean)) if len(np.unique(y_clean)) == 2 else 0.5
         auc = max(auc, 1.0 - auc)
         feature_corrs[col] = round(corr, 4)
         if abs(corr) >= 0.90 or auc >= 0.95:

@@ -8,11 +8,22 @@ from typing import Dict, Tuple
 # Default repository paths (resolved relative to package parent directory)
 PACKAGE_ROOT = Path(__file__).resolve().parent
 REPO_ROOT = PACKAGE_ROOT.parent
-DEFAULT_DATASET_PATH = REPO_ROOT / "dataset" / "processed.cleveland.data"
+DEFAULT_DATASET_DIR = REPO_ROOT / "dataset"
+DEFAULT_CLEVELAND_DATASET_PATH = DEFAULT_DATASET_DIR / "processed.cleveland.data"
+DEFAULT_COMBINED_DATASET_PATH = DEFAULT_DATASET_DIR / "processed.combined.data"
+DEFAULT_DATASET_PATH = DEFAULT_COMBINED_DATASET_PATH
 DEFAULT_MODELS_DIR = REPO_ROOT / "models"
-DEFAULT_HAZARD_MODEL_PATH = DEFAULT_MODELS_DIR / "random_forest.pkl"
+DEFAULT_HAZARD_MODEL_PATH = DEFAULT_MODELS_DIR / "soft_voting_ensemble.pkl"
 DEFAULT_DECISION_MODEL_PATH = DEFAULT_MODELS_DIR / "decision_random_forest.pkl"
 DEFAULT_DB_PATH = REPO_ROOT / "database" / "users.db"
+
+# All 4 official UCI Heart Disease hospital cohort files
+UCI_COHORT_FILES: Tuple[str, ...] = (
+    "processed.cleveland.data",
+    "processed.hungarian.data",
+    "processed.switzerland.data",
+    "processed.va.data",
+)
 
 # UCI Cleveland Heart Disease dataset schema
 CLEVELAND_COLUMNS: Tuple[str, ...] = (

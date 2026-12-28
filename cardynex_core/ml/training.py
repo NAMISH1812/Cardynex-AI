@@ -8,8 +8,18 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.base import clone
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    GradientBoostingClassifier,
+    RandomForestClassifier,
+    VotingClassifier,
+)
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer, PowerTransformer
 
 from cardynex_core.config import (
     DECISION_LABEL_THRESHOLDS,
@@ -17,7 +27,7 @@ from cardynex_core.config import (
     DEFAULT_DECISION_MODEL_PATH,
     DEFAULT_HAZARD_MODEL_PATH,
 )
-from cardynex_core.data.preprocessing import preprocess_dataset
+from cardynex_core.data.preprocessing import engineer_wearable_array, preprocess_dataset
 from cardynex_core.ml.evaluation import (
     compute_feature_importance,
     compute_roc_data,
@@ -31,8 +41,8 @@ def train_logistic_regression(
     X_train: np.ndarray,
     y_train: Union[pd.Series, np.ndarray],
 ) -> LogisticRegression:
-    """Train a baseline Logistic Regression classifier."""
-    model = LogisticRegression(max_iter=1000)
+    """Train a balanced Logistic Regression classifier."""
+    model = LogisticRegression(class_weight="balanced", max_iter=1000)
     model.fit(X_train, y_train)
     return model
 
@@ -40,16 +50,82 @@ def train_logistic_regression(
 def train_random_forest(
     X_train: np.ndarray,
     y_train: Union[pd.Series, np.ndarray],
-    n_estimators: int = 100,
+    n_estimators: int = 200,
     random_state: int = 42,
 ) -> RandomForestClassifier:
-    """Train the primary Random Forest cardiovascular hazard classifier."""
+    """Train a tuned Random Forest cardiovascular hazard classifier."""
     model = RandomForestClassifier(
         n_estimators=n_estimators,
+        max_depth=5,
+        min_samples_leaf=4,
+        class_weight="balanced",
         random_state=random_state,
     )
     model.fit(X_train, y_train)
     return model
+
+
+def train_soft_voting_ensemble(
+    X_train_raw: Union[np.ndarray, pd.DataFrame],
+    y_train: Union[pd.Series, np.ndarray],
+    random_state: int = 42,
+) -> Pipeline:
+    """Train the primary 5-model Soft-Voting Ensemble pipeline on 7 raw wearable features.
+
+    Pipeline stages (all fitted strictly on X_train):
+    1. Median imputation for missing vitals
+    2. Row-level cardiovascular feature engineering (+4 domain features)
+    3. Yeo-Johnson PowerTransformer scaling
+    4. Soft-Voting Ensemble (LR + LDA + RandomForest + ExtraTrees + GradientBoosting)
+    """
+    X_arr = (
+        X_train_raw.to_numpy(dtype=float)
+        if isinstance(X_train_raw, pd.DataFrame)
+        else np.asarray(X_train_raw, dtype=float)
+    )
+    lr = LogisticRegression(class_weight="balanced", max_iter=1000)
+    lda = LinearDiscriminantAnalysis()
+    rf = RandomForestClassifier(
+        n_estimators=200,
+        max_depth=5,
+        min_samples_leaf=4,
+        class_weight="balanced",
+        random_state=random_state,
+    )
+    et = ExtraTreesClassifier(
+        n_estimators=200,
+        max_depth=6,
+        min_samples_leaf=3,
+        class_weight="balanced",
+        random_state=random_state,
+    )
+    gb = GradientBoostingClassifier(
+        n_estimators=100,
+        learning_rate=0.04,
+        max_depth=2,
+        subsample=0.8,
+        random_state=random_state,
+    )
+    ensemble = VotingClassifier(
+        estimators=[
+            ("lr", clone(lr)),
+            ("lda", clone(lda)),
+            ("rf", clone(rf)),
+            ("et", clone(et)),
+            ("gb", clone(gb)),
+        ],
+        voting="soft",
+    )
+    pipeline = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            ("engineer", FunctionTransformer(engineer_wearable_array, validate=False)),
+            ("power", PowerTransformer(method="yeo-johnson")),
+            ("model", ensemble),
+        ]
+    )
+    pipeline.fit(X_arr, np.asarray(y_train, dtype=int))
+    return pipeline
 
 
 def train_xgboost(
@@ -107,11 +183,14 @@ def create_decision_dataset(
     risk_probabilities: Sequence[float],
 ) -> pd.DataFrame:
     """Build the 4-feature dataset consumed by the decision intelligence classifier."""
+    hr = pd.to_numeric(X_original["thalach"], errors="coerce")
+    bp = pd.to_numeric(X_original["trestbps"], errors="coerce")
+    chol = pd.to_numeric(X_original["chol"], errors="coerce")
     return pd.DataFrame(
         {
-            "heart_rate": X_original["thalach"].values,
-            "blood_pressure": X_original["trestbps"].values,
-            "cholesterol": X_original["chol"].values,
+            "heart_rate": hr.fillna(hr.median()).values,
+            "blood_pressure": bp.fillna(bp.median()).values,
+            "cholesterol": chol.fillna(chol.median()).values,
             "risk_probability": np.asarray(risk_probabilities, dtype=float),
         }
     )
@@ -160,10 +239,10 @@ def run_training_pipeline(
     include_xgboost: bool = False,
     random_state: int = 42,
 ) -> TrainingPipelineResult:
-    """Execute full preprocessing, model training, evaluation, and optional persistence."""
+    """Execute full preprocessing, Soft-Voting Ensemble training, evaluation, and optional persistence."""
     dataset = preprocess_dataset(dataset_path=dataset_path, random_state=random_state)
 
-    models: Dict[str, Any] = {
+    scaled_models: Dict[str, Any] = {
         "Logistic Regression": train_logistic_regression(dataset.X_train, dataset.y_train),
         "Random Forest": train_random_forest(
             dataset.X_train, dataset.y_train, random_state=random_state
@@ -171,20 +250,42 @@ def run_training_pipeline(
     }
 
     if include_xgboost:
-        models["XGBoost"] = train_xgboost(
+        scaled_models["XGBoost"] = train_xgboost(
             dataset.X_train, dataset.y_train, random_state=random_state
         )
 
+    ensemble_pipeline = train_soft_voting_ensemble(
+        dataset.X_train_original, dataset.y_train, random_state=random_state
+    )
+
     evaluations = [
         evaluate_model(model, dataset.X_test, dataset.y_test, model_name=name)
-        for name, model in models.items()
+        for name, model in scaled_models.items()
     ]
+    evaluations.append(
+        evaluate_model(
+            ensemble_pipeline,
+            dataset.X_test_original.to_numpy(dtype=float),
+            dataset.y_test,
+            model_name="Soft-Voting Ensemble",
+        )
+    )
 
-    rf_model = models["Random Forest"]
+    rf_model = scaled_models["Random Forest"]
     feature_importance = compute_feature_importance(rf_model, dataset.feature_names)
-    roc_curves = compute_roc_data(models, dataset.X_test, dataset.y_test)
 
-    risk_probabilities = generate_risk_probabilities(rf_model, dataset.X_test)
+    roc_curves = compute_roc_data(scaled_models, dataset.X_test, dataset.y_test)
+    roc_curves.update(
+        compute_roc_data(
+            {"Soft-Voting Ensemble": ensemble_pipeline},
+            dataset.X_test_original.to_numpy(dtype=float),
+            dataset.y_test,
+        )
+    )
+
+    risk_probabilities = generate_risk_probabilities(
+        ensemble_pipeline, dataset.X_test_original.to_numpy(dtype=float)
+    )
     decision_labels = generate_decision_labels(risk_probabilities)
     decision_features = create_decision_dataset(dataset.X_test_original, risk_probabilities)
     decision_model = train_decision_model(
@@ -194,7 +295,7 @@ def run_training_pipeline(
     saved_hazard: Optional[str] = None
     saved_decision: Optional[str] = None
     if save_artifacts:
-        saved_hazard = str(save_model(rf_model, hazard_model_path))
+        saved_hazard = str(save_model(ensemble_pipeline, hazard_model_path))
         saved_decision = str(save_model(decision_model, decision_model_path))
 
     return TrainingPipelineResult(

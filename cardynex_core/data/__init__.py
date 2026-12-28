@@ -2,7 +2,9 @@
 
 from cardynex_core.data.preprocessing import (
     PreprocessedDataset,
+    build_combined_uci_dataset,
     engineer_cardiovascular_features,
+    engineer_wearable_array,
     load_cleveland_dataset,
     preprocess_dataset,
 )
@@ -20,7 +22,9 @@ from cardynex_core.data.wearable import (
 
 __all__ = [
     "PreprocessedDataset",
+    "build_combined_uci_dataset",
     "engineer_cardiovascular_features",
+    "engineer_wearable_array",
     "load_cleveland_dataset",
     "preprocess_dataset",
     "normalize_wearable_columns",

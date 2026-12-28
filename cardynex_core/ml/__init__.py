@@ -18,6 +18,7 @@ from cardynex_core.ml.training import (
     train_decision_model,
     train_logistic_regression,
     train_random_forest,
+    train_soft_voting_ensemble,
     train_xgboost,
 )
 from cardynex_core.ml.validation import (
@@ -42,6 +43,7 @@ __all__ = [
     "TrainingPipelineResult",
     "train_logistic_regression",
     "train_random_forest",
+    "train_soft_voting_ensemble",
     "train_xgboost",
     "generate_risk_probabilities",
     "generate_decision_labels",

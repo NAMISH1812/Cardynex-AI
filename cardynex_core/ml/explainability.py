@@ -10,7 +10,12 @@ from typing import Any, List, Optional, Sequence, Tuple, Union
 import numpy as np
 import pandas as pd
 
-from cardynex_core.config import FEATURE_DISPLAY_NAMES, HAZARD_FEATURE_COLUMNS
+from cardynex_core.config import (
+    DEFAULT_DATASET_PATH,
+    FEATURE_DISPLAY_NAMES,
+    HAZARD_FEATURE_COLUMNS,
+)
+from cardynex_core.data.preprocessing import load_cleveland_dataset
 from cardynex_core.ml.models import ModelRegistry
 from cardynex_core.schemas import (
     FeatureContribution,
@@ -128,27 +133,65 @@ def _build_summary_text(
 
 
 class ShapExplainer:
-    """Frontend-independent SHAP explainability engine for Cardynex tree models."""
+    """Frontend-independent SHAP explainability engine supporting both tree models and Soft-Voting Ensembles."""
 
     def __init__(
         self,
         registry: Optional[ModelRegistry] = None,
         feature_names: Sequence[str] = HAZARD_FEATURE_COLUMNS,
+        background_sample_size: int = 25,
     ) -> None:
         self.registry = registry or ModelRegistry()
         self.feature_names = list(feature_names)
-        self._tree_explainer: Optional[Any] = None
+        self.background_sample_size = background_sample_size
+        self._explainer: Optional[Any] = None
+        self._uses_tree_explainer: bool = False
+
+    def _build_background(self) -> np.ndarray:
+        df = load_cleveland_dataset(DEFAULT_DATASET_PATH, dropna=False)
+        X = df[self.feature_names].copy()
+        for col in self.feature_names:
+            X[col] = pd.to_numeric(X[col], errors="coerce")
+            X[col] = X[col].fillna(X[col].median())
+        if len(X) > self.background_sample_size:
+            X = X.sample(n=self.background_sample_size, random_state=42)
+        return X.to_numpy(dtype=float)
 
     @property
-    def tree_explainer(self) -> Any:
-        if self._tree_explainer is None:
+    def explainer(self) -> Any:
+        if self._explainer is None:
             shap = _import_shap()
-            self._tree_explainer = shap.TreeExplainer(self.registry.hazard_model)
-        return self._tree_explainer
+            model = self.registry.hazard_model
+            try:
+                self._explainer = shap.TreeExplainer(model)
+                self._uses_tree_explainer = True
+            except Exception:
+                # Model-agnostic Exact/Permutation SHAP for Pipeline / Soft-Voting Ensemble
+                bg = self._build_background()
+                self._explainer = shap.Explainer(
+                    lambda data: model.predict_proba(np.asarray(data, dtype=float))[:, 1],
+                    bg,
+                )
+                self._uses_tree_explainer = False
+        return self._explainer
+
+    def _compute_shap_matrix(self, X: np.ndarray) -> Tuple[np.ndarray, float]:
+        exp = self.explainer
+        if self._uses_tree_explainer:
+            raw_shap = exp.shap_values(X)
+            return _extract_positive_class(raw_shap, exp.expected_value)
+        shap_result = exp(X)
+        vals = np.asarray(shap_result.values, dtype=float)
+        if vals.ndim == 1:
+            vals = vals.reshape(1, -1)
+        base_arr = np.asarray(shap_result.base_values, dtype=float).ravel()
+        base_val = float(np.mean(base_arr))
+        return vals, base_val
 
     def reset(self) -> None:
-        """Reset cached TreeExplainer (e.g. after retraining/reloading models)."""
-        self._tree_explainer = None
+        """Reset cached SHAP explainer (e.g. after retraining/reloading models)."""
+        self._explainer = None
+        self._uses_tree_explainer = False
 
     def explain_individual(
         self,
@@ -164,10 +207,7 @@ class ShapExplainer:
         X = np.array([feature_values], dtype=float)
 
         predicted_probability = float(self.registry.hazard_model.predict_proba(X)[0][1])
-        raw_shap = self.tree_explainer.shap_values(X)
-        shap_matrix, base_value = _extract_positive_class(
-            raw_shap, self.tree_explainer.expected_value
-        )
+        shap_matrix, base_value = self._compute_shap_matrix(X)
         row_shap = shap_matrix[0]
 
         total_abs = float(np.sum(np.abs(row_shap)))
@@ -247,10 +287,11 @@ class ShapExplainer:
         """Compute global SHAP importance rankings (mean |SHAP|) over a dataset or batch."""
         names = list(feature_names) if feature_names is not None else list(self.feature_names)
         if isinstance(X, pd.DataFrame):
-            if all(col in X.columns for col in names):
-                X_array = X[names].to_numpy(dtype=float)
-            else:
-                X_array = X.to_numpy(dtype=float)
+            sub = X[names].copy() if all(col in X.columns for col in names) else X.copy()
+            for col in sub.columns:
+                sub[col] = pd.to_numeric(sub[col], errors="coerce")
+                sub[col] = sub[col].fillna(sub[col].median())
+            X_array = sub.to_numpy(dtype=float)
         else:
             X_array = np.asarray(X, dtype=float)
 
@@ -263,10 +304,16 @@ class ShapExplainer:
                 f"Expected {len(names)} features ({names}), got {X_array.shape[1]}."
             )
 
-        raw_shap = self.tree_explainer.shap_values(X_array)
-        shap_matrix, base_value = _extract_positive_class(
-            raw_shap, self.tree_explainer.expected_value
-        )
+        sample_count = int(X_array.shape[0])
+        _ = self.explainer
+        # For model-agnostic ensemble SHAP, cap evaluation rows to 60 representative samples for speed
+        X_eval = X_array
+        if not self._uses_tree_explainer and X_array.shape[0] > 60:
+            rng = np.random.default_rng(42)
+            idx = rng.choice(X_array.shape[0], size=60, replace=False)
+            X_eval = X_array[idx]
+
+        shap_matrix, base_value = self._compute_shap_matrix(X_eval)
 
         mean_abs = np.mean(np.abs(shap_matrix), axis=0)
         mean_signed = np.mean(shap_matrix, axis=0)
@@ -291,7 +338,7 @@ class ShapExplainer:
             )
 
         return GlobalShapReport(
-            sample_count=int(X_array.shape[0]),
+            sample_count=sample_count,
             base_value=round(base_value, 6),
             importance_rankings=rankings,
         )

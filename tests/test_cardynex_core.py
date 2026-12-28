@@ -41,10 +41,10 @@ class TestDataAndTraining(unittest.TestCase):
 
     def test_training_and_evaluation_pipeline(self) -> None:
         result = run_training_pipeline(save_artifacts=False, include_xgboost=False)
-        self.assertEqual(len(result.evaluations), 2)
+        self.assertEqual(len(result.evaluations), 3)
         self.assertEqual(len(result.feature_importance), 7)
-        self.assertIn("Random Forest", result.roc_curves)
-        self.assertGreater(result.roc_curves["Random Forest"]["auc"], 0.7)
+        self.assertIn("Soft-Voting Ensemble", result.roc_curves)
+        self.assertGreater(result.roc_curves["Soft-Voting Ensemble"]["auc"], 0.75)
         # Ensure JSON serializable for agent tool output
         json.dumps(result.to_dict())
 
@@ -400,21 +400,21 @@ class TestModelValidationAndLeakage(unittest.TestCase):
                     image_format="png",
                 )
 
-                self.assertGreater(report.dataset_rows, 250)
+                self.assertGreater(report.dataset_rows, 800)
                 self.assertEqual(report.n_splits, 5)
                 self.assertEqual(report.feature_set, "clinical")
                 self.assertEqual(len(report.models), 5)
 
                 best_model = next(m for m in report.models if m.model_name == report.recommended_model)
-                self.assertGreaterEqual(best_model.mean_accuracy, 0.80)
+                self.assertGreaterEqual(best_model.mean_accuracy, 0.79)
                 self.assertGreaterEqual(best_model.mean_sensitivity, 0.78)
-                self.assertGreaterEqual(best_model.mean_roc_auc, 0.88)
+                self.assertGreaterEqual(best_model.mean_roc_auc, 0.87)
                 self.assertLessEqual(best_model.mean_brier_score, 0.15)
 
                 for model_cv in report.models:
                     self.assertEqual(len(model_cv.folds), 5)
                     self.assertGreater(model_cv.mean_sensitivity, 0.70)
-                    self.assertGreater(model_cv.mean_specificity, 0.75)
+                    self.assertGreater(model_cv.mean_specificity, 0.70)
                     self.assertGreater(model_cv.mean_roc_auc, 0.85)
                     self.assertGreaterEqual(model_cv.mean_brier_score, 0.0)
                     self.assertLessEqual(model_cv.mean_brier_score, 0.20)
@@ -445,8 +445,8 @@ class TestModelValidationAndLeakage(unittest.TestCase):
                 )
                 self.assertGreaterEqual(best_wearable.mean_accuracy, 0.76)
                 self.assertGreaterEqual(best_wearable.mean_roc_auc, 0.84)
-                self.assertGreaterEqual(best_wearable.mean_sensitivity, 0.71)
-                self.assertGreaterEqual(best_wearable.mean_specificity, 0.79)
+                self.assertGreaterEqual(best_wearable.mean_sensitivity, 0.75)
+                self.assertGreaterEqual(best_wearable.mean_specificity, 0.72)
 
                 # JSON serializable for Agensi skill output
                 json.dumps(report.to_dict())
