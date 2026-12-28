@@ -13,7 +13,13 @@ import pandas as pd
 from sklearn.base import clone
 from sklearn.calibration import calibration_curve
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier, VotingClassifier
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    GradientBoostingClassifier,
+    RandomForestClassifier,
+    VotingClassifier,
+)
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -25,7 +31,7 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, PowerTransformer, StandardScaler
 
 from cardynex_core.config import (
     CLINICAL_CATEGORICAL_COLUMNS,
@@ -185,7 +191,7 @@ def _build_preprocessor(
     if cat_cols:
         return ColumnTransformer(
             transformers=[
-                ("num", StandardScaler(), num_cols),
+                ("num", PowerTransformer(method="yeo-johnson"), num_cols),
                 (
                     "cat",
                     OneHotEncoder(handle_unknown="ignore", sparse_output=False),
@@ -193,7 +199,7 @@ def _build_preprocessor(
                 ),
             ]
         )
-    return StandardScaler()
+    return PowerTransformer(method="yeo-johnson")
 
 
 def _tune_threshold_in_fold(
@@ -205,8 +211,9 @@ def _tune_threshold_in_fold(
 ) -> float:
     """Select an optimal clinical decision threshold strictly inside the training fold (zero leakage).
 
-    Maximizes a sensitivity-weighted clinical objective (0.50 * accuracy + 0.35 * sensitivity +
-    0.15 * specificity) across inner out-of-fold probabilities in [0.35, 0.55].
+    Maximizes a balanced accuracy + geometric-mean (TPR, TNR) objective
+    (0.40 * accuracy + 0.60 * sqrt(TPR * TNR)) across inner out-of-fold
+    probabilities in [0.42, 0.52] so neither sensitivity nor specificity collapses.
     """
     inner_skf = StratifiedKFold(
         n_splits=inner_splits, shuffle=True, random_state=random_state
@@ -218,12 +225,14 @@ def _tune_threshold_in_fold(
         oof_probs[iva] = inner_pipe.predict_proba(X_train.iloc[iva])[:, 1]
 
     best_score = -1.0
-    best_threshold = 0.5
-    for cand in np.linspace(0.35, 0.55, 21):
+    best_threshold = 0.46
+    for cand in np.linspace(0.42, 0.50, 17):
         preds = (oof_probs >= cand).astype(int)
         sens, spec, _ = compute_sensitivity_specificity(y_train, preds)
         acc = float(accuracy_score(y_train, preds))
-        score = 0.50 * acc + 0.35 * sens + 0.15 * spec
+        gmean = float(np.sqrt(max(sens * spec, 0.0)))
+        imbalance_penalty = abs(sens - spec)
+        score = 0.40 * acc + 0.60 * gmean - 0.15 * imbalance_penalty
         if score > best_score:
             best_score = score
             best_threshold = float(cand)
@@ -513,11 +522,12 @@ def _build_candidate_estimators(
     random_state: int = 42,
     include_xgboost: bool = False,
 ) -> Dict[str, Any]:
+    lda = LinearDiscriminantAnalysis()
     lr = LogisticRegression(class_weight="balanced", max_iter=1000)
     rf = RandomForestClassifier(
         n_estimators=200,
         max_depth=5,
-        min_samples_leaf=3,
+        min_samples_leaf=4,
         class_weight="balanced",
         random_state=random_state,
     )
@@ -528,17 +538,27 @@ def _build_candidate_estimators(
         class_weight="balanced",
         random_state=random_state,
     )
+    gb = GradientBoostingClassifier(
+        n_estimators=100,
+        learning_rate=0.04,
+        max_depth=2,
+        subsample=0.8,
+        random_state=random_state,
+    )
     ensemble = VotingClassifier(
         estimators=[
             ("lr", clone(lr)),
+            ("lda", clone(lda)),
             ("rf", clone(rf)),
             ("et", clone(et)),
+            ("gb", clone(gb)),
         ],
         voting="soft",
     )
 
     estimators: Dict[str, Any] = {
         "Logistic Regression (Balanced)": lr,
+        "Linear Discriminant Analysis": lda,
         "Random Forest (Tuned)": rf,
         "Extra Trees (Tuned)": et,
         "Soft-Voting Ensemble": ensemble,
@@ -641,10 +661,15 @@ def run_model_validation_suite(
         include_engineered_features=include_engineered_features,
     )
 
-    # Recommend model with highest OOF ROC-AUC (tie-broken by highest sensitivity, lowest Brier)
+    # Recommend model maximizing balanced clinical composite (ROC-AUC, accuracy, TPR/TNR g-mean, calibration)
     best = max(
         summaries,
-        key=lambda s: (s.oof_roc_auc, s.mean_sensitivity, -s.oof_brier_score),
+        key=lambda s: (
+            0.35 * s.oof_roc_auc
+            + 0.25 * s.mean_accuracy
+            + 0.25 * float(np.sqrt(max(s.mean_sensitivity * s.mean_specificity, 0.0)))
+            + 0.15 * (1.0 - s.oof_brier_score)
+        ),
     )
 
     return ModelValidationReport(

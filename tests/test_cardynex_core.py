@@ -403,7 +403,7 @@ class TestModelValidationAndLeakage(unittest.TestCase):
                 self.assertGreater(report.dataset_rows, 250)
                 self.assertEqual(report.n_splits, 5)
                 self.assertEqual(report.feature_set, "clinical")
-                self.assertEqual(len(report.models), 4)
+                self.assertEqual(len(report.models), 5)
 
                 best_model = next(m for m in report.models if m.model_name == report.recommended_model)
                 self.assertGreaterEqual(best_model.mean_accuracy, 0.80)
@@ -443,8 +443,10 @@ class TestModelValidationAndLeakage(unittest.TestCase):
                 best_wearable = next(
                     m for m in wearable_report.models if m.model_name == wearable_report.recommended_model
                 )
-                self.assertGreaterEqual(best_wearable.mean_roc_auc, 0.83)
-                self.assertGreaterEqual(best_wearable.mean_sensitivity, 0.72)
+                self.assertGreaterEqual(best_wearable.mean_accuracy, 0.76)
+                self.assertGreaterEqual(best_wearable.mean_roc_auc, 0.84)
+                self.assertGreaterEqual(best_wearable.mean_sensitivity, 0.71)
+                self.assertGreaterEqual(best_wearable.mean_specificity, 0.79)
 
                 # JSON serializable for Agensi skill output
                 json.dumps(report.to_dict())
