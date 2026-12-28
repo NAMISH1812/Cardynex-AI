@@ -1,0 +1,19 @@
+{
+  "patient_id": "synthetic_subject_01",
+  "title": "Cardynex AI — Synthetic Cardiovascular Report",
+  "include_shap": true,
+  "patient": {
+    "age": 55,
+    "sex": 1,
+    "blood_pressure": 150,
+    "cholesterol": 260,
+    "heart_rate": 145,
+    "exang": 1,
+    "oldpeak": 2.5
+  },
+  "wearable_records": [
+    {"timestamp": "2026-12-20T08:00:00Z", "age": 55, "sex": 1, "blood_pressure": 136, "cholesterol": 235, "heart_rate": 130, "exang": 0, "oldpeak": 1.1},
+    {"timestamp": "2026-12-21T08:00:00Z", "age": 55, "sex": 1, "blood_pressure": 144, "cholesterol": 248, "heart_rate": 138, "exang": 0, "oldpeak": 1.6},
+    {"timestamp": "2026-12-22T08:00:00Z", "age": 55, "sex": 1, "blood_pressure": 150, "cholesterol": 260, "heart_rate": 145, "exang": 1, "oldpeak": 2.5}
+  ]
+}

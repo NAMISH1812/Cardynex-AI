@@ -54,16 +54,31 @@ from cardynex_core.data.wearable import (
     load_wearable_csv,
     load_wearable_json,
 )
-from cardynex_core.ml.calibration import run_calibration_comparison
 from cardynex_core.ml.explainability import ShapExplainer
 from cardynex_core.ml.inference import CardiovascularPredictor
 from cardynex_core.ml.models import ModelRegistry
-from cardynex_core.ml.training import TrainingPipelineResult, run_training_pipeline
-from cardynex_core.ml.validation import (
-    render_calibration_plot as _render_calibration_plot,
-    run_data_leakage_checks,
-    run_model_validation_suite,
-)
+
+try:
+    from cardynex_core.ml.calibration import run_calibration_comparison
+except ImportError:  # pragma: no cover
+    run_calibration_comparison = None  # type: ignore[assignment]
+
+try:
+    from cardynex_core.ml.training import TrainingPipelineResult, run_training_pipeline
+except ImportError:  # pragma: no cover
+    TrainingPipelineResult = Any  # type: ignore[assignment,misc]
+    run_training_pipeline = None  # type: ignore[assignment]
+
+try:
+    from cardynex_core.ml.validation import (
+        render_calibration_plot as _render_calibration_plot,
+        run_data_leakage_checks,
+        run_model_validation_suite,
+    )
+except ImportError:  # pragma: no cover
+    _render_calibration_plot = None  # type: ignore[assignment]
+    run_data_leakage_checks = None  # type: ignore[assignment]
+    run_model_validation_suite = None  # type: ignore[assignment]
 from cardynex_core.privacy import (
     PrivacyConfig,
     configure_privacy_logging,
@@ -91,8 +106,12 @@ from cardynex_core.schemas import (
     WearableAnalyticsReport,
     WearableBatchResult,
 )
-from cardynex_core.storage.auth import UserAuthService
 from cardynex_core.storage.repository import HealthRepository, append_health_record_csv
+
+try:
+    from cardynex_core.storage.auth import UserAuthService
+except ImportError:  # pragma: no cover
+    UserAuthService = None  # type: ignore[assignment]
 
 
 class CardynexService:
@@ -123,7 +142,7 @@ class CardynexService:
         self.predictor = CardiovascularPredictor(registry=self.registry)
         self.explainer = ShapExplainer(registry=self.registry)
         self.repository = repository or HealthRepository(db_path=db_path)
-        self.auth = UserAuthService(repository=self.repository)
+        self.auth = UserAuthService(repository=self.repository) if UserAuthService is not None else None
         self.assistant = assistant_engine or HealthAssistantEngine(
             allow_external_api=allow_external_api
         )
