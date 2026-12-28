@@ -13,6 +13,7 @@ from sklearn.preprocessing import StandardScaler
 
 from cardynex_core.config import (
     CLEVELAND_COLUMNS,
+    CLINICAL_FEATURE_COLUMNS,
     DEFAULT_DATASET_PATH,
     HAZARD_FEATURE_COLUMNS,
 )
@@ -52,16 +53,50 @@ def load_cleveland_dataset(
     return data
 
 
+def engineer_cardiovascular_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Derive domain-grounded cardiovascular features strictly from row-level vitals (zero leakage).
+
+    Features added:
+    - `hr_reserve_ratio`: heart rate relative to age-predicted max heart rate (220 - age)
+    - `rate_pressure_product`: (thalach * trestbps) / 1000.0 (myocardial oxygen demand index)
+    - `oldpeak_x_exang`: interaction between ST depression and exercise-induced angina
+    - `age_x_oldpeak`: age-weighted ST depression interaction
+    """
+    enriched = df.copy()
+    max_hr = np.maximum(220.0 - enriched["age"].astype(float), 1.0)
+    enriched["hr_reserve_ratio"] = enriched["thalach"].astype(float) / max_hr
+    enriched["rate_pressure_product"] = (
+        enriched["thalach"].astype(float) * enriched["trestbps"].astype(float)
+    ) / 1000.0
+    enriched["oldpeak_x_exang"] = (
+        enriched["oldpeak"].astype(float) * enriched["exang"].astype(float)
+    )
+    enriched["age_x_oldpeak"] = (
+        enriched["age"].astype(float) * enriched["oldpeak"].astype(float)
+    )
+    return enriched
+
+
 def preprocess_dataset(
     dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
     test_size: float = 0.2,
     random_state: int = 42,
+    feature_set: str = "wearable",
+    include_engineered_features: bool = False,
 ) -> PreprocessedDataset:
-    """Load, select features, split, and scale the Cleveland dataset."""
+    """Load, select features, optionally engineer domain features, split, and scale."""
     data = load_cleveland_dataset(dataset_path)
-    feature_names = list(HAZARD_FEATURE_COLUMNS)
+    if feature_set == "wearable":
+        base_cols = list(HAZARD_FEATURE_COLUMNS)
+    elif feature_set == "clinical":
+        base_cols = list(CLINICAL_FEATURE_COLUMNS)
+    else:
+        raise ValueError(f"Unsupported feature_set '{feature_set}'. Use 'wearable' or 'clinical'.")
 
-    X_original = data[feature_names].copy()
+    X_original = data[base_cols].copy()
+    if include_engineered_features:
+        X_original = engineer_cardiovascular_features(X_original)
+    feature_names = list(X_original.columns)
     y = data["num"].astype(int)
 
     X_train_original, X_test_original, y_train, y_test = train_test_split(
@@ -69,6 +104,7 @@ def preprocess_dataset(
         y,
         test_size=test_size,
         random_state=random_state,
+        stratify=y,
     )
 
     scaler = StandardScaler()

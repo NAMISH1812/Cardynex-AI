@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -11,7 +12,8 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.calibration import calibration_curve
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier, VotingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -23,10 +25,19 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from cardynex_core.config import DEFAULT_DATASET_PATH, HAZARD_FEATURE_COLUMNS
-from cardynex_core.data.preprocessing import load_cleveland_dataset, preprocess_dataset
+from cardynex_core.config import (
+    CLINICAL_CATEGORICAL_COLUMNS,
+    CLINICAL_FEATURE_COLUMNS,
+    DEFAULT_DATASET_PATH,
+    HAZARD_FEATURE_COLUMNS,
+)
+from cardynex_core.data.preprocessing import (
+    engineer_cardiovascular_features,
+    load_cleveland_dataset,
+    preprocess_dataset,
+)
 from cardynex_core.schemas import (
     CalibrationCurveData,
     CrossValidationSummary,
@@ -65,7 +76,6 @@ def compute_calibration_data(
         y_t, y_p, n_bins=n_bins, strategy=strategy
     )
 
-    # Compute bin counts and Expected Calibration Error (ECE)
     if strategy == "quantile":
         edges = np.quantile(y_p, np.linspace(0.0, 1.0, n_bins + 1))
         edges[0] = 0.0
@@ -165,6 +175,61 @@ def render_calibration_plot(
     }
 
 
+def _build_preprocessor(
+    columns: Sequence[str],
+    categorical_columns: Sequence[str] = (),
+) -> Any:
+    """Build a leakage-free sklearn preprocessor fitted strictly inside each CV fold."""
+    cat_cols = [c for c in categorical_columns if c in columns]
+    num_cols = [c for c in columns if c not in cat_cols]
+    if cat_cols:
+        return ColumnTransformer(
+            transformers=[
+                ("num", StandardScaler(), num_cols),
+                (
+                    "cat",
+                    OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+                    cat_cols,
+                ),
+            ]
+        )
+    return StandardScaler()
+
+
+def _tune_threshold_in_fold(
+    make_pipeline: Callable[[], Pipeline],
+    X_train: pd.DataFrame,
+    y_train: np.ndarray,
+    random_state: int = 42,
+    inner_splits: int = 4,
+) -> float:
+    """Select an optimal clinical decision threshold strictly inside the training fold (zero leakage).
+
+    Maximizes a sensitivity-weighted clinical objective (0.50 * accuracy + 0.35 * sensitivity +
+    0.15 * specificity) across inner out-of-fold probabilities in [0.35, 0.55].
+    """
+    inner_skf = StratifiedKFold(
+        n_splits=inner_splits, shuffle=True, random_state=random_state
+    )
+    oof_probs = np.zeros(len(y_train), dtype=float)
+    for itr, iva in inner_skf.split(X_train, y_train):
+        inner_pipe = make_pipeline()
+        inner_pipe.fit(X_train.iloc[itr], y_train[itr])
+        oof_probs[iva] = inner_pipe.predict_proba(X_train.iloc[iva])[:, 1]
+
+    best_score = -1.0
+    best_threshold = 0.5
+    for cand in np.linspace(0.35, 0.55, 21):
+        preds = (oof_probs >= cand).astype(int)
+        sens, spec, _ = compute_sensitivity_specificity(y_train, preds)
+        acc = float(accuracy_score(y_train, preds))
+        score = 0.50 * acc + 0.35 * sens + 0.15 * spec
+        if score > best_score:
+            best_score = score
+            best_threshold = float(cand)
+    return round(best_threshold, 4)
+
+
 def cross_validate_model(
     estimator: Any,
     X: Union[pd.DataFrame, np.ndarray],
@@ -174,10 +239,28 @@ def cross_validate_model(
     n_bins: int = 10,
     random_state: int = 42,
     scale_features: bool = True,
+    categorical_columns: Sequence[str] = (),
+    tune_threshold: bool = False,
 ) -> CrossValidationSummary:
-    """Perform Stratified K-Fold CV with strict in-fold scaling to prevent preprocessing leakage."""
-    X_arr = X.to_numpy(dtype=float) if isinstance(X, pd.DataFrame) else np.asarray(X, dtype=float)
+    """Perform Stratified K-Fold CV with strict in-fold preprocessing and optional threshold tuning."""
+    if isinstance(X, pd.DataFrame):
+        X_df = X.reset_index(drop=True)
+    else:
+        arr = np.asarray(X, dtype=float)
+        X_df = pd.DataFrame(arr, columns=[f"f{i}" for i in range(arr.shape[1])])
     y_arr = np.asarray(y, dtype=int)
+
+    def make_pipeline() -> Pipeline:
+        steps: List[Tuple[str, Any]] = []
+        if scale_features:
+            steps.append(
+                (
+                    "preprocess",
+                    _build_preprocessor(X_df.columns, categorical_columns=categorical_columns),
+                )
+            )
+        steps.append(("model", clone(estimator)))
+        return Pipeline(steps)
 
     skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
 
@@ -185,19 +268,21 @@ def cross_validate_model(
     oof_preds = np.zeros(len(y_arr), dtype=int)
     folds: List[FoldMetrics] = []
 
-    for fold_idx, (train_idx, val_idx) in enumerate(skf.split(X_arr, y_arr), start=1):
-        X_tr, X_val = X_arr[train_idx], X_arr[val_idx]
+    for fold_idx, (train_idx, val_idx) in enumerate(skf.split(X_df, y_arr), start=1):
+        X_tr, X_val = X_df.iloc[train_idx], X_df.iloc[val_idx]
         y_tr, y_val = y_arr[train_idx], y_arr[val_idx]
 
-        steps = []
-        if scale_features:
-            steps.append(("scaler", StandardScaler()))
-        steps.append(("model", clone(estimator)))
-        pipe = Pipeline(steps)
+        threshold = (
+            _tune_threshold_in_fold(make_pipeline, X_tr, y_tr, random_state=random_state)
+            if tune_threshold
+            else 0.5
+        )
+
+        pipe = make_pipeline()
         pipe.fit(X_tr, y_tr)
 
         probs = pipe.predict_proba(X_val)[:, 1]
-        preds = (probs >= 0.5).astype(int)
+        preds = (probs >= threshold).astype(int)
 
         oof_probs[val_idx] = probs
         oof_preds[val_idx] = preds
@@ -213,6 +298,7 @@ def cross_validate_model(
                 roc_auc=round(float(roc_auc_score(y_val, probs)), 4),
                 brier_score=round(float(brier_score_loss(y_val, probs)), 4),
                 confusion_matrix=cm,
+                decision_threshold=threshold,
             )
         )
 
@@ -240,6 +326,7 @@ def cross_validate_model(
     m_f1, s_f1 = _mean_std([f.f1 for f in folds])
     m_auc, s_auc = _mean_std([f.roc_auc for f in folds])
     m_brier, s_brier = _mean_std([f.brier_score for f in folds])
+    mean_thresh = round(float(np.mean([f.decision_threshold for f in folds])), 4)
 
     return CrossValidationSummary(
         model_name=model_name,
@@ -263,15 +350,23 @@ def cross_validate_model(
         roc_curve=roc_data,
         calibration=calibration,
         folds=folds,
+        mean_decision_threshold=mean_thresh,
     )
 
 
 def run_data_leakage_checks(
     dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
     random_state: int = 42,
+    feature_set: str = "clinical",
+    include_engineered_features: bool = True,
 ) -> DataLeakageReport:
     """Run 6 automated data leakage checks on the preprocessing split and features."""
-    ds = preprocess_dataset(dataset_path=dataset_path, random_state=random_state)
+    ds = preprocess_dataset(
+        dataset_path=dataset_path,
+        random_state=random_state,
+        feature_set=feature_set,
+        include_engineered_features=include_engineered_features,
+    )
     checks: List[LeakageCheckItem] = []
 
     # 1. Target column exclusion check
@@ -286,7 +381,7 @@ def run_data_leakage_checks(
                 if not target_in_features
                 else "CRITICAL: Target column 'num' was found in input features!"
             ),
-            metrics={"feature_count": len(ds.feature_names)},
+            metrics={"feature_count": len(ds.feature_names), "feature_set": feature_set},
         )
     )
 
@@ -340,7 +435,7 @@ def run_data_leakage_checks(
         vals = full_X[col].to_numpy(dtype=float)
         corr = float(np.corrcoef(vals, full_y)[0, 1]) if np.std(vals) > 0 else 0.0
         auc = float(roc_auc_score(full_y, vals))
-        auc = max(auc, 1.0 - auc)  # Direction-agnostic separability
+        auc = max(auc, 1.0 - auc)
         feature_corrs[col] = round(corr, 4)
         if abs(corr) >= 0.90 or auc >= 0.95:
             suspicious[col] = {"correlation": round(corr, 4), "single_feature_auc": round(auc, 4)}
@@ -414,24 +509,39 @@ def run_data_leakage_checks(
     )
 
 
-def run_model_validation_suite(
-    dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
-    n_splits: int = 5,
-    n_bins: int = 10,
-    include_xgboost: bool = False,
-    include_calibration_plot: bool = False,
-    calibration_output_path: Optional[Union[str, Path]] = None,
-    image_format: str = "png",
+def _build_candidate_estimators(
     random_state: int = 42,
-) -> ModelValidationReport:
-    """Run full Stratified K-Fold CV, calibration, and data leakage audit on Cardynex models."""
-    df = load_cleveland_dataset(dataset_path)
-    X = df[list(HAZARD_FEATURE_COLUMNS)]
-    y = df["num"].astype(int)
+    include_xgboost: bool = False,
+) -> Dict[str, Any]:
+    lr = LogisticRegression(class_weight="balanced", max_iter=1000)
+    rf = RandomForestClassifier(
+        n_estimators=200,
+        max_depth=5,
+        min_samples_leaf=3,
+        class_weight="balanced",
+        random_state=random_state,
+    )
+    et = ExtraTreesClassifier(
+        n_estimators=200,
+        max_depth=6,
+        min_samples_leaf=3,
+        class_weight="balanced",
+        random_state=random_state,
+    )
+    ensemble = VotingClassifier(
+        estimators=[
+            ("lr", clone(lr)),
+            ("rf", clone(rf)),
+            ("et", clone(et)),
+        ],
+        voting="soft",
+    )
 
     estimators: Dict[str, Any] = {
-        "Logistic Regression": LogisticRegression(max_iter=1000),
-        "Random Forest": RandomForestClassifier(n_estimators=100, random_state=random_state),
+        "Logistic Regression (Balanced)": lr,
+        "Random Forest (Tuned)": rf,
+        "Extra Trees (Tuned)": et,
+        "Soft-Voting Ensemble": ensemble,
     }
 
     if include_xgboost:
@@ -451,6 +561,43 @@ def run_model_validation_suite(
                 "xgboost is not installed. Install it with `pip install xgboost`."
             ) from exc
 
+    return estimators
+
+
+def run_model_validation_suite(
+    dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
+    n_splits: int = 5,
+    n_bins: int = 10,
+    feature_set: str = "clinical",
+    include_engineered_features: bool = True,
+    tune_threshold: bool = True,
+    include_xgboost: bool = False,
+    include_calibration_plot: bool = False,
+    calibration_output_path: Optional[Union[str, Path]] = None,
+    image_format: str = "png",
+    random_state: int = 42,
+) -> ModelValidationReport:
+    """Run full Stratified K-Fold CV, calibration, and data leakage audit on Cardynex models."""
+    df = load_cleveland_dataset(dataset_path)
+    if feature_set == "clinical":
+        base_cols = list(CLINICAL_FEATURE_COLUMNS)
+        cat_cols: Sequence[str] = CLINICAL_CATEGORICAL_COLUMNS
+    elif feature_set == "wearable":
+        base_cols = list(HAZARD_FEATURE_COLUMNS)
+        cat_cols = ()
+    else:
+        raise ValueError(f"Unsupported feature_set '{feature_set}'. Use 'clinical' or 'wearable'.")
+
+    X = df[base_cols].copy()
+    if include_engineered_features:
+        X = engineer_cardiovascular_features(X)
+    y = df["num"].astype(int)
+
+    estimators = _build_candidate_estimators(
+        random_state=random_state,
+        include_xgboost=include_xgboost,
+    )
+
     summaries: List[CrossValidationSummary] = [
         cross_validate_model(
             estimator=est,
@@ -461,6 +608,8 @@ def run_model_validation_suite(
             n_bins=n_bins,
             random_state=random_state,
             scale_features=True,
+            categorical_columns=cat_cols,
+            tune_threshold=tune_threshold,
         )
         for name, est in estimators.items()
     ]
@@ -472,8 +621,6 @@ def run_model_validation_suite(
             image_format=image_format,
             return_base64=include_calibration_plot,
         )
-        from dataclasses import replace
-
         summaries = [
             replace(
                 s,
@@ -488,11 +635,17 @@ def run_model_validation_suite(
         ]
 
     leakage_report = run_data_leakage_checks(
-        dataset_path=dataset_path, random_state=random_state
+        dataset_path=dataset_path,
+        random_state=random_state,
+        feature_set=feature_set,
+        include_engineered_features=include_engineered_features,
     )
 
-    # Recommend model with highest OOF ROC-AUC (tie-broken by lowest Brier score)
-    best = max(summaries, key=lambda s: (s.oof_roc_auc, -s.oof_brier_score))
+    # Recommend model with highest OOF ROC-AUC (tie-broken by highest sensitivity, lowest Brier)
+    best = max(
+        summaries,
+        key=lambda s: (s.oof_roc_auc, s.mean_sensitivity, -s.oof_brier_score),
+    )
 
     return ModelValidationReport(
         dataset_rows=int(len(df)),
@@ -500,4 +653,7 @@ def run_model_validation_suite(
         models=summaries,
         leakage_report=leakage_report,
         recommended_model=best.model_name,
+        feature_set=feature_set,
+        include_engineered_features=include_engineered_features,
+        tune_threshold=tune_threshold,
     )

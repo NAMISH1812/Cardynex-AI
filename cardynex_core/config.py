@@ -32,7 +32,7 @@ CLEVELAND_COLUMNS: Tuple[str, ...] = (
     "num",
 )
 
-# 7 core features used by the cardiovascular hazard model
+# 7 core features used by the cardiovascular wearable hazard model
 HAZARD_FEATURE_COLUMNS: Tuple[str, ...] = (
     "age",
     "sex",
@@ -41,6 +41,31 @@ HAZARD_FEATURE_COLUMNS: Tuple[str, ...] = (
     "thalach",
     "exang",
     "oldpeak",
+)
+
+# Full 13 clinical features in the UCI Cleveland Heart Disease dataset
+CLINICAL_FEATURE_COLUMNS: Tuple[str, ...] = (
+    "age",
+    "sex",
+    "cp",
+    "trestbps",
+    "chol",
+    "fbs",
+    "restecg",
+    "thalach",
+    "exang",
+    "oldpeak",
+    "slope",
+    "ca",
+    "thal",
+)
+
+# Multi-class categorical columns in full clinical mode (one-hot encoded inside CV folds)
+CLINICAL_CATEGORICAL_COLUMNS: Tuple[str, ...] = (
+    "cp",
+    "restecg",
+    "slope",
+    "thal",
 )
 
 # Human-readable clinical labels for SHAP explanations and reports

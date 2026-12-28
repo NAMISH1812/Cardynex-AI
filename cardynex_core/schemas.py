@@ -368,6 +368,7 @@ class FoldMetrics(SerializableMixin):
     roc_auc: float
     brier_score: float
     confusion_matrix: List[List[int]]
+    decision_threshold: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -412,6 +413,7 @@ class CrossValidationSummary(SerializableMixin):
     roc_curve: Dict[str, Any]
     calibration: CalibrationCurveData
     folds: List[FoldMetrics]
+    mean_decision_threshold: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -444,3 +446,6 @@ class ModelValidationReport(SerializableMixin):
     models: List[CrossValidationSummary]
     leakage_report: DataLeakageReport
     recommended_model: str
+    feature_set: str = "clinical"
+    include_engineered_features: bool = True
+    tune_threshold: bool = True

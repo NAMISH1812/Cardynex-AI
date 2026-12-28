@@ -386,6 +386,9 @@ class CardynexService:
         dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
         n_splits: int = 5,
         n_bins: int = 10,
+        feature_set: str = "clinical",
+        include_engineered_features: bool = True,
+        tune_threshold: bool = True,
         include_xgboost: bool = False,
         include_calibration_plot: bool = False,
         calibration_output_path: Optional[Union[str, Path]] = None,
@@ -396,6 +399,9 @@ class CardynexService:
             dataset_path=dataset_path,
             n_splits=n_splits,
             n_bins=n_bins,
+            feature_set=feature_set,
+            include_engineered_features=include_engineered_features,
+            tune_threshold=tune_threshold,
             include_xgboost=include_xgboost,
             include_calibration_plot=include_calibration_plot,
             calibration_output_path=calibration_output_path,
@@ -405,9 +411,15 @@ class CardynexService:
     def check_data_leakage(
         self,
         dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
+        feature_set: str = "clinical",
+        include_engineered_features: bool = True,
     ) -> DataLeakageReport:
         """Run automated data leakage checks on the dataset split and preprocessing pipeline."""
-        return run_data_leakage_checks(dataset_path=dataset_path)
+        return run_data_leakage_checks(
+            dataset_path=dataset_path,
+            feature_set=feature_set,
+            include_engineered_features=include_engineered_features,
+        )
 
     # -----------------------------
     # Skill Metadata Discovery (Agensi)

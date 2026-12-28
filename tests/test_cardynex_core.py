@@ -402,16 +402,22 @@ class TestModelValidationAndLeakage(unittest.TestCase):
 
                 self.assertGreater(report.dataset_rows, 250)
                 self.assertEqual(report.n_splits, 5)
-                self.assertEqual(len(report.models), 2)
-                self.assertIn(report.recommended_model, {"Logistic Regression", "Random Forest"})
+                self.assertEqual(report.feature_set, "clinical")
+                self.assertEqual(len(report.models), 4)
+
+                best_model = next(m for m in report.models if m.model_name == report.recommended_model)
+                self.assertGreaterEqual(best_model.mean_accuracy, 0.80)
+                self.assertGreaterEqual(best_model.mean_sensitivity, 0.78)
+                self.assertGreaterEqual(best_model.mean_roc_auc, 0.88)
+                self.assertLessEqual(best_model.mean_brier_score, 0.15)
 
                 for model_cv in report.models:
                     self.assertEqual(len(model_cv.folds), 5)
-                    self.assertGreater(model_cv.mean_sensitivity, 0.5)
-                    self.assertGreater(model_cv.mean_specificity, 0.5)
-                    self.assertGreater(model_cv.mean_roc_auc, 0.7)
+                    self.assertGreater(model_cv.mean_sensitivity, 0.70)
+                    self.assertGreater(model_cv.mean_specificity, 0.75)
+                    self.assertGreater(model_cv.mean_roc_auc, 0.85)
                     self.assertGreaterEqual(model_cv.mean_brier_score, 0.0)
-                    self.assertLessEqual(model_cv.mean_brier_score, 0.35)
+                    self.assertLessEqual(model_cv.mean_brier_score, 0.20)
                     self.assertGreater(len(model_cv.calibration.mean_predicted_value), 0)
                     self.assertGreater(len(model_cv.calibration.fraction_of_positives), 0)
                     self.assertIsNotNone(model_cv.calibration.image_base64)
@@ -425,8 +431,24 @@ class TestModelValidationAndLeakage(unittest.TestCase):
                 self.assertTrue(leakage.overall_passed)
                 self.assertEqual(leakage.checks_failed, 0)
 
+                # Also verify 7-feature wearable mode with engineered features + in-fold threshold tuning
+                wearable_report = service.validate_models(
+                    n_splits=5,
+                    feature_set="wearable",
+                    include_engineered_features=True,
+                    tune_threshold=True,
+                )
+                self.assertEqual(wearable_report.feature_set, "wearable")
+                self.assertTrue(wearable_report.leakage_report.overall_passed)
+                best_wearable = next(
+                    m for m in wearable_report.models if m.model_name == wearable_report.recommended_model
+                )
+                self.assertGreaterEqual(best_wearable.mean_roc_auc, 0.83)
+                self.assertGreaterEqual(best_wearable.mean_sensitivity, 0.72)
+
                 # JSON serializable for Agensi skill output
                 json.dumps(report.to_dict())
+                json.dumps(wearable_report.to_dict())
 
 
 if __name__ == "__main__":

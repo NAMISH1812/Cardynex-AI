@@ -1,6 +1,11 @@
 """Data preprocessing and wearable ingestion utilities."""
 
-from cardynex_core.data.preprocessing import PreprocessedDataset, load_cleveland_dataset, preprocess_dataset
+from cardynex_core.data.preprocessing import (
+    PreprocessedDataset,
+    engineer_cardiovascular_features,
+    load_cleveland_dataset,
+    preprocess_dataset,
+)
 from cardynex_core.data.wearable import (
     clean_wearable_dataframe,
     generate_simulated_metrics,
@@ -15,6 +20,7 @@ from cardynex_core.data.wearable import (
 
 __all__ = [
     "PreprocessedDataset",
+    "engineer_cardiovascular_features",
     "load_cleveland_dataset",
     "preprocess_dataset",
     "normalize_wearable_columns",
