@@ -22,6 +22,7 @@ from cardynex_core.config import (
 from cardynex_core.data.wearable import clean_wearable_dataframe, generate_simulated_metrics
 from cardynex_core.ml.models import ModelRegistry
 from cardynex_core.schemas import (
+    ClinicalPatientMetrics,
     PatientMetrics,
     RiskAssessment,
     WearableBatchResult,
@@ -62,6 +63,42 @@ class CardiovascularPredictor:
 
         return RiskAssessment(
             metrics=metrics,
+            risk_probability=round(risk_probability, 4),
+            risk_level=risk_level,
+            health_status=health_status,
+            decision_code=decision_code,
+            recommendation=recommendation,
+            monitoring_insight=insight,
+            alert=alert,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+        )
+
+    def predict_clinical(self, metrics: ClinicalPatientMetrics) -> RiskAssessment:
+        """Run full 13-feature clinical Soft-Voting Ensemble + decision inference."""
+        metrics.validate()
+        clinical_df = pd.DataFrame([metrics.to_clinical_dict()])
+        risk_probability = float(
+            self.registry.clinical_model.predict_proba(clinical_df)[0][1]
+        )
+
+        decision_input = pd.DataFrame(
+            {
+                "heart_rate": [metrics.heart_rate],
+                "blood_pressure": [metrics.blood_pressure],
+                "cholesterol": [metrics.cholesterol],
+                "risk_probability": [risk_probability],
+            }
+        )
+
+        decision_code = int(self.registry.decision_model.predict(decision_input)[0])
+        recommendation = DECISION_MAP.get(decision_code, "Continue Monitoring")
+        risk_level = classify_risk_level(risk_probability)
+        health_status = classify_health_status(risk_probability)
+        insight = generate_monitoring_insight(risk_probability)
+        alert = evaluate_alert(risk_probability)
+
+        return RiskAssessment(
+            metrics=metrics.to_wearable_metrics(),
             risk_probability=round(risk_probability, 4),
             risk_level=risk_level,
             health_status=health_status,

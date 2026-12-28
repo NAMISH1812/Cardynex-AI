@@ -15,10 +15,12 @@ from cardynex_core.ml.training import (
     generate_decision_labels,
     generate_risk_probabilities,
     run_training_pipeline,
+    train_clinical_soft_voting_ensemble,
     train_decision_model,
     train_logistic_regression,
     train_random_forest,
     train_soft_voting_ensemble,
+    train_wearable_logistic_regression,
     train_xgboost,
 )
 from cardynex_core.ml.validation import (
@@ -43,7 +45,9 @@ __all__ = [
     "TrainingPipelineResult",
     "train_logistic_regression",
     "train_random_forest",
+    "train_wearable_logistic_regression",
     "train_soft_voting_ensemble",
+    "train_clinical_soft_voting_ensemble",
     "train_xgboost",
     "generate_risk_probabilities",
     "generate_decision_labels",

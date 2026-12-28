@@ -68,6 +68,59 @@ class PatientMetrics(SerializableMixin):
 
 
 @dataclass(frozen=True)
+class ClinicalPatientMetrics(SerializableMixin):
+    """Full 13-feature clinical input metrics for the Soft-Voting Ensemble model."""
+
+    age: float
+    sex: int  # 0 = Female, 1 = Male
+    cp: int  # Chest pain type (1..4)
+    blood_pressure: float  # Resting blood pressure (trestbps, mmHg)
+    cholesterol: float  # Serum cholesterol (chol, mg/dL)
+    fbs: int  # Fasting blood sugar > 120 mg/dL (0/1)
+    restecg: int  # Resting ECG results (0..2)
+    heart_rate: float  # Max heart rate achieved (thalach, bpm)
+    exang: int  # Exercise-induced angina (0/1)
+    oldpeak: float  # ST depression induced by exercise
+    slope: int  # Peak exercise ST segment slope (1..3)
+    ca: float  # Number of major vessels colored by fluoroscopy (0..3)
+    thal: float  # Thalassemia test result (3, 6, 7)
+
+    def validate(self) -> None:
+        self.to_wearable_metrics().validate()
+        if self.fbs not in (0, 1):
+            raise ValueError(f"fbs must be 0 or 1, got {self.fbs}")
+
+    def to_wearable_metrics(self) -> PatientMetrics:
+        return PatientMetrics(
+            age=self.age,
+            sex=self.sex,
+            blood_pressure=self.blood_pressure,
+            cholesterol=self.cholesterol,
+            heart_rate=self.heart_rate,
+            exang=self.exang,
+            oldpeak=self.oldpeak,
+        )
+
+    def to_clinical_dict(self) -> Dict[str, float]:
+        """Return dict keyed by canonical CLINICAL_FEATURE_COLUMNS."""
+        return {
+            "age": float(self.age),
+            "sex": float(self.sex),
+            "cp": float(self.cp),
+            "trestbps": float(self.blood_pressure),
+            "chol": float(self.cholesterol),
+            "fbs": float(self.fbs),
+            "restecg": float(self.restecg),
+            "thalach": float(self.heart_rate),
+            "exang": float(self.exang),
+            "oldpeak": float(self.oldpeak),
+            "slope": float(self.slope),
+            "ca": float(self.ca),
+            "thal": float(self.thal),
+        }
+
+
+@dataclass(frozen=True)
 class AlertTrigger(SerializableMixin):
     """Represents a triggered alert evaluation before or after persistence."""
 

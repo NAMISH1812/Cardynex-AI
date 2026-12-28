@@ -43,8 +43,10 @@ class TestDataAndTraining(unittest.TestCase):
         result = run_training_pipeline(save_artifacts=False, include_xgboost=False)
         self.assertEqual(len(result.evaluations), 3)
         self.assertEqual(len(result.feature_importance), 7)
-        self.assertIn("Soft-Voting Ensemble", result.roc_curves)
-        self.assertGreater(result.roc_curves["Soft-Voting Ensemble"]["auc"], 0.75)
+        self.assertIn("Wearable Logistic Regression", result.roc_curves)
+        self.assertIn("Clinical Soft-Voting Ensemble", result.roc_curves)
+        self.assertGreater(result.roc_curves["Wearable Logistic Regression"]["auc"], 0.78)
+        self.assertGreater(result.roc_curves["Clinical Soft-Voting Ensemble"]["auc"], 0.85)
         # Ensure JSON serializable for agent tool output
         json.dumps(result.to_dict())
 
@@ -155,6 +157,26 @@ class TestCardynexServiceIntegration(unittest.TestCase):
             self.assertLessEqual(assessment.risk_probability, 1.0)
             json.dumps(assessment.to_dict())
 
+            # 1b. Full clinical assessment using Clinical Soft-Voting Ensemble (13 features)
+            clinical_assessment = service.assess_clinical_patient(
+                age=55,
+                sex=1,
+                cp=4,
+                blood_pressure=150,
+                cholesterol=260,
+                fbs=0,
+                restecg=2,
+                heart_rate=145,
+                exang=1,
+                oldpeak=2.5,
+                slope=2,
+                ca=1,
+                thal=7,
+            )
+            self.assertGreaterEqual(clinical_assessment.risk_probability, 0.0)
+            self.assertLessEqual(clinical_assessment.risk_probability, 1.0)
+            json.dumps(clinical_assessment.to_dict())
+
             # 2. Live monitoring simulation
             live = service.simulate_live_monitoring(count=3, seed=42)
             self.assertEqual(len(live), 3)
@@ -187,7 +209,7 @@ class TestCardynexServiceIntegration(unittest.TestCase):
 
             # 6. Capabilities discovery
             caps = service.list_capabilities()
-            self.assertEqual(len(caps), 12)
+            self.assertEqual(len(caps), 13)
 
     def test_invalid_metrics_raises_value_error(self) -> None:
         bad = PatientMetrics(

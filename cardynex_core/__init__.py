@@ -11,6 +11,7 @@ from cardynex_core.schemas import (
     AnomalyReport,
     AssistantResponse,
     CalibrationCurveData,
+    ClinicalPatientMetrics,
     CrossValidationSummary,
     DataCompletenessReport,
     DataLeakageReport,
@@ -40,6 +41,7 @@ from cardynex_core.service import CardynexService
 __all__ = [
     "CardynexService",
     "PatientMetrics",
+    "ClinicalPatientMetrics",
     "AlertTrigger",
     "RiskAssessment",
     "WearableBatchSummary",

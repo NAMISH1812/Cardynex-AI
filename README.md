@@ -82,11 +82,12 @@ with CardynexService(db_path=":memory:") as service:
 
 ## Agensi Skill Mapping
 
-`CardynexService.list_capabilities()` exposes the 12 core tool boundaries ready for Agensi skill registration:
+`CardynexService.list_capabilities()` exposes the 13 core tool boundaries ready for Agensi skill registration:
 
 | Capability | Method | Output |
 |---|---|---|
-| Single-patient risk checkup | `assess_patient(...)` | `RiskAssessment` |
+| Wearable risk checkup (7 vitals — Balanced LR) | `assess_patient(...)` | `RiskAssessment` |
+| Full clinical risk checkup (13 features — Soft-Voting Ensemble) | `assess_clinical_patient(...)` | `RiskAssessment` |
 | Live telemetry simulation | `simulate_live_monitoring(...)` | `List[RiskAssessment]` |
 | Batch wearable CSV analysis | `analyze_wearable_csv(...)` | `WearableBatchResult` |
 | Batch wearable JSON analysis | `analyze_wearable_json(...)` | `WearableBatchResult` |

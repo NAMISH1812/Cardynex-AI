@@ -20,6 +20,7 @@ from cardynex_core.assistant.engine import (
     context_from_health_record,
 )
 from cardynex_core.config import (
+    DEFAULT_CLINICAL_MODEL_PATH,
     DEFAULT_DATASET_PATH,
     DEFAULT_DB_PATH,
     DEFAULT_DECISION_MODEL_PATH,
@@ -39,6 +40,7 @@ from cardynex_core.ml.validation import run_data_leakage_checks, run_model_valid
 from cardynex_core.schemas import (
     AlertReport,
     AssistantResponse,
+    ClinicalPatientMetrics,
     DataLeakageReport,
     GlobalShapReport,
     HealthReport,
@@ -64,6 +66,7 @@ class CardynexService:
     def __init__(
         self,
         hazard_model_path: Union[str, Path] = DEFAULT_HAZARD_MODEL_PATH,
+        clinical_model_path: Union[str, Path] = DEFAULT_CLINICAL_MODEL_PATH,
         decision_model_path: Union[str, Path] = DEFAULT_DECISION_MODEL_PATH,
         db_path: Union[str, Path] = DEFAULT_DB_PATH,
         assistant_engine: Optional[HealthAssistantEngine] = None,
@@ -72,6 +75,7 @@ class CardynexService:
     ) -> None:
         self.registry = registry or ModelRegistry(
             hazard_model_path=hazard_model_path,
+            clinical_model_path=clinical_model_path,
             decision_model_path=decision_model_path,
         )
         self.predictor = CardiovascularPredictor(registry=self.registry)
@@ -119,6 +123,62 @@ class CardynexService:
             oldpeak=oldpeak,
         )
         assessment = self.predictor.predict(metrics)
+
+        if persist and username:
+            self.repository.save_health_record(
+                username=username,
+                heart_rate=metrics.heart_rate,
+                blood_pressure=metrics.blood_pressure,
+                cholesterol=metrics.cholesterol,
+                risk_probability=assessment.risk_probability,
+                recommendation=assessment.recommendation,
+                timestamp=assessment.timestamp,
+            )
+            if assessment.alert is not None:
+                self.repository.create_alert(
+                    username=username,
+                    severity=assessment.alert.severity,
+                    message=assessment.alert.message,
+                    timestamp=assessment.timestamp,
+                )
+
+        return assessment
+
+    def assess_clinical_patient(
+        self,
+        age: float,
+        sex: int,
+        cp: int,
+        blood_pressure: float,
+        cholesterol: float,
+        fbs: int,
+        restecg: int,
+        heart_rate: float,
+        exang: int,
+        oldpeak: float,
+        slope: int,
+        ca: float,
+        thal: float,
+        username: Optional[str] = None,
+        persist: bool = False,
+    ) -> RiskAssessment:
+        """Predict cardiovascular risk using the Full Clinical-Mode Soft-Voting Ensemble (13 features)."""
+        metrics = ClinicalPatientMetrics(
+            age=age,
+            sex=sex,
+            cp=cp,
+            blood_pressure=blood_pressure,
+            cholesterol=cholesterol,
+            fbs=fbs,
+            restecg=restecg,
+            heart_rate=heart_rate,
+            exang=exang,
+            oldpeak=oldpeak,
+            slope=slope,
+            ca=ca,
+            thal=thal,
+        )
+        assessment = self.predictor.predict_clinical(metrics)
 
         if persist and username:
             self.repository.save_health_record(
@@ -301,6 +361,7 @@ class CardynexService:
             dataset_path=dataset_path,
             save_artifacts=save_artifacts,
             hazard_model_path=self.registry.hazard_model_path,
+            clinical_model_path=self.registry.clinical_model_path,
             decision_model_path=self.registry.decision_model_path,
             include_xgboost=include_xgboost,
         )
@@ -431,7 +492,11 @@ class CardynexService:
         return [
             {
                 "name": "assess_patient",
-                "description": "Predict cardiovascular risk probability, health status, clinical recommendation, and alert triggers from 7 patient/wearable metrics.",
+                "description": "Predict cardiovascular risk probability, health status, clinical recommendation, and alert triggers from 7 wearable vitals (Wearable Logistic Regression).",
+            },
+            {
+                "name": "assess_clinical_patient",
+                "description": "Predict cardiovascular risk from all 13 clinical workup features using the Full Clinical Soft-Voting Ensemble.",
             },
             {
                 "name": "simulate_live_monitoring",

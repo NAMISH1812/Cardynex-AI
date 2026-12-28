@@ -1,4 +1,4 @@
-"""Model training pipelines for cardiovascular hazard prediction and decision intelligence."""
+"""Model training pipelines: Wearable Logistic Regression, Clinical Soft-Voting Ensemble, and Decision RF."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
+from sklearn.compose import ColumnTransformer
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import (
     ExtraTreesClassifier,
@@ -19,15 +20,22 @@ from sklearn.ensemble import (
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer, PowerTransformer
+from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, PowerTransformer
 
 from cardynex_core.config import (
+    CLINICAL_CATEGORICAL_COLUMNS,
+    CLINICAL_FEATURE_COLUMNS,
     DECISION_LABEL_THRESHOLDS,
+    DEFAULT_CLINICAL_MODEL_PATH,
     DEFAULT_DATASET_PATH,
     DEFAULT_DECISION_MODEL_PATH,
-    DEFAULT_HAZARD_MODEL_PATH,
+    DEFAULT_WEARABLE_MODEL_PATH,
 )
-from cardynex_core.data.preprocessing import engineer_wearable_array, preprocess_dataset
+from cardynex_core.data.preprocessing import (
+    engineer_cardiovascular_features,
+    engineer_wearable_array,
+    preprocess_dataset,
+)
 from cardynex_core.ml.evaluation import (
     compute_feature_importance,
     compute_roc_data,
@@ -65,19 +73,41 @@ def train_random_forest(
     return model
 
 
+def train_wearable_logistic_regression(
+    X_train_raw: Union[np.ndarray, pd.DataFrame],
+    y_train: Union[pd.Series, np.ndarray],
+) -> Pipeline:
+    """Train the primary Wearable-Mode Balanced Logistic Regression pipeline (7 raw vitals).
+
+    Pipeline stages (fitted strictly on X_train):
+    1. Median imputation for missing vitals
+    2. Row-level cardiovascular feature engineering (+4 domain features)
+    3. Yeo-Johnson PowerTransformer scaling
+    4. Balanced Logistic Regression
+    """
+    X_arr = (
+        X_train_raw.to_numpy(dtype=float)
+        if isinstance(X_train_raw, pd.DataFrame)
+        else np.asarray(X_train_raw, dtype=float)
+    )
+    pipeline = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            ("engineer", FunctionTransformer(engineer_wearable_array, validate=False)),
+            ("power", PowerTransformer(method="yeo-johnson")),
+            ("model", LogisticRegression(class_weight="balanced", max_iter=1000)),
+        ]
+    )
+    pipeline.fit(X_arr, np.asarray(y_train, dtype=int))
+    return pipeline
+
+
 def train_soft_voting_ensemble(
     X_train_raw: Union[np.ndarray, pd.DataFrame],
     y_train: Union[pd.Series, np.ndarray],
     random_state: int = 42,
 ) -> Pipeline:
-    """Train the primary 5-model Soft-Voting Ensemble pipeline on 7 raw wearable features.
-
-    Pipeline stages (all fitted strictly on X_train):
-    1. Median imputation for missing vitals
-    2. Row-level cardiovascular feature engineering (+4 domain features)
-    3. Yeo-Johnson PowerTransformer scaling
-    4. Soft-Voting Ensemble (LR + LDA + RandomForest + ExtraTrees + GradientBoosting)
-    """
+    """Train a 5-model Soft-Voting Ensemble pipeline on 7 raw wearable features."""
     X_arr = (
         X_train_raw.to_numpy(dtype=float)
         if isinstance(X_train_raw, pd.DataFrame)
@@ -125,6 +155,94 @@ def train_soft_voting_ensemble(
         ]
     )
     pipeline.fit(X_arr, np.asarray(y_train, dtype=int))
+    return pipeline
+
+
+def train_clinical_soft_voting_ensemble(
+    X_train_df: pd.DataFrame,
+    y_train: Union[pd.Series, np.ndarray],
+    random_state: int = 42,
+) -> Pipeline:
+    """Train the primary Full Clinical-Mode 5-model Soft-Voting Ensemble pipeline (13 clinical features).
+
+    Pipeline stages (fitted strictly on X_train_df):
+    1. Row-level cardiovascular feature engineering (+4 domain features)
+    2. ColumnTransformer:
+       - Numeric columns: Median imputation + Yeo-Johnson PowerTransformer
+       - Categorical columns (`cp`, `restecg`, `slope`, `thal`): Most-frequent imputation + OneHotEncoder
+    3. Soft-Voting Ensemble (LR + LDA + RandomForest + ExtraTrees + GradientBoosting)
+    """
+    enriched_cols = list(engineer_cardiovascular_features(X_train_df.iloc[:1]).columns)
+    cat_cols = [c for c in CLINICAL_CATEGORICAL_COLUMNS if c in enriched_cols]
+    num_cols = [c for c in enriched_cols if c not in cat_cols]
+
+    preprocessor = ColumnTransformer(
+        transformers=[
+            (
+                "num",
+                Pipeline(
+                    steps=[
+                        ("imputer", SimpleImputer(strategy="median")),
+                        ("power", PowerTransformer(method="yeo-johnson")),
+                    ]
+                ),
+                num_cols,
+            ),
+            (
+                "cat",
+                Pipeline(
+                    steps=[
+                        ("imputer", SimpleImputer(strategy="most_frequent")),
+                        ("ohe", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
+                    ]
+                ),
+                cat_cols,
+            ),
+        ]
+    )
+
+    lr = LogisticRegression(class_weight="balanced", max_iter=1000)
+    lda = LinearDiscriminantAnalysis()
+    rf = RandomForestClassifier(
+        n_estimators=200,
+        max_depth=5,
+        min_samples_leaf=4,
+        class_weight="balanced",
+        random_state=random_state,
+    )
+    et = ExtraTreesClassifier(
+        n_estimators=200,
+        max_depth=6,
+        min_samples_leaf=3,
+        class_weight="balanced",
+        random_state=random_state,
+    )
+    gb = GradientBoostingClassifier(
+        n_estimators=100,
+        learning_rate=0.04,
+        max_depth=2,
+        subsample=0.8,
+        random_state=random_state,
+    )
+    ensemble = VotingClassifier(
+        estimators=[
+            ("lr", clone(lr)),
+            ("lda", clone(lda)),
+            ("rf", clone(rf)),
+            ("et", clone(et)),
+            ("gb", clone(gb)),
+        ],
+        voting="soft",
+    )
+
+    pipeline = Pipeline(
+        steps=[
+            ("engineer", FunctionTransformer(engineer_cardiovascular_features, validate=False)),
+            ("preprocess", preprocessor),
+            ("model", ensemble),
+        ]
+    )
+    pipeline.fit(X_train_df[list(CLINICAL_FEATURE_COLUMNS)], np.asarray(y_train, dtype=int))
     return pipeline
 
 
@@ -213,12 +331,13 @@ def train_decision_model(
 
 @dataclass
 class TrainingPipelineResult:
-    """Structured result of running the end-to-end Cardynex training & evaluation pipeline."""
+    """Structured result of running the end-to-end Cardynex dual-mode training & evaluation pipeline."""
 
     evaluations: List[ModelEvaluation]
     feature_importance: List[Dict[str, Any]]
     roc_curves: Dict[str, Dict[str, Any]]
     saved_hazard_model_path: Optional[str] = None
+    saved_clinical_model_path: Optional[str] = None
     saved_decision_model_path: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -227,6 +346,7 @@ class TrainingPipelineResult:
             "feature_importance": self.feature_importance,
             "roc_curves": self.roc_curves,
             "saved_hazard_model_path": self.saved_hazard_model_path,
+            "saved_clinical_model_path": self.saved_clinical_model_path,
             "saved_decision_model_path": self.saved_decision_model_path,
         }
 
@@ -234,68 +354,103 @@ class TrainingPipelineResult:
 def run_training_pipeline(
     dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
     save_artifacts: bool = False,
-    hazard_model_path: Union[str, Path] = DEFAULT_HAZARD_MODEL_PATH,
+    hazard_model_path: Union[str, Path] = DEFAULT_WEARABLE_MODEL_PATH,
+    clinical_model_path: Union[str, Path] = DEFAULT_CLINICAL_MODEL_PATH,
     decision_model_path: Union[str, Path] = DEFAULT_DECISION_MODEL_PATH,
     include_xgboost: bool = False,
     random_state: int = 42,
 ) -> TrainingPipelineResult:
-    """Execute full preprocessing, Soft-Voting Ensemble training, evaluation, and optional persistence."""
-    dataset = preprocess_dataset(dataset_path=dataset_path, random_state=random_state)
-
-    scaled_models: Dict[str, Any] = {
-        "Logistic Regression": train_logistic_regression(dataset.X_train, dataset.y_train),
-        "Random Forest": train_random_forest(
-            dataset.X_train, dataset.y_train, random_state=random_state
-        ),
-    }
-
-    if include_xgboost:
-        scaled_models["XGBoost"] = train_xgboost(
-            dataset.X_train, dataset.y_train, random_state=random_state
-        )
-
-    ensemble_pipeline = train_soft_voting_ensemble(
-        dataset.X_train_original, dataset.y_train, random_state=random_state
+    """Execute full dual-mode training: Wearable Logistic Regression + Clinical Soft-Voting Ensemble."""
+    wearable_ds = preprocess_dataset(
+        dataset_path=dataset_path, random_state=random_state, feature_set="wearable"
     )
+    clinical_ds = preprocess_dataset(
+        dataset_path=dataset_path, random_state=random_state, feature_set="clinical"
+    )
+
+    wearable_lr_pipeline = train_wearable_logistic_regression(
+        wearable_ds.X_train_original, wearable_ds.y_train
+    )
+    rf_model = train_random_forest(
+        wearable_ds.X_train, wearable_ds.y_train, random_state=random_state
+    )
+    clinical_ensemble_pipeline = train_clinical_soft_voting_ensemble(
+        clinical_ds.X_train_original, clinical_ds.y_train, random_state=random_state
+    )
+
+    X_test_w = wearable_ds.X_test_original.to_numpy(dtype=float)
+    X_test_c = clinical_ds.X_test_original[list(CLINICAL_FEATURE_COLUMNS)]
 
     evaluations = [
-        evaluate_model(model, dataset.X_test, dataset.y_test, model_name=name)
-        for name, model in scaled_models.items()
-    ]
-    evaluations.append(
         evaluate_model(
-            ensemble_pipeline,
-            dataset.X_test_original.to_numpy(dtype=float),
-            dataset.y_test,
-            model_name="Soft-Voting Ensemble",
-        )
-    )
+            wearable_lr_pipeline,
+            X_test_w,
+            wearable_ds.y_test,
+            model_name="Wearable Logistic Regression",
+        ),
+        evaluate_model(
+            rf_model,
+            wearable_ds.X_test,
+            wearable_ds.y_test,
+            model_name="Wearable Random Forest",
+        ),
+        evaluate_model(
+            clinical_ensemble_pipeline,
+            X_test_c,
+            clinical_ds.y_test,
+            model_name="Clinical Soft-Voting Ensemble",
+        ),
+    ]
 
-    rf_model = scaled_models["Random Forest"]
-    feature_importance = compute_feature_importance(rf_model, dataset.feature_names)
-
-    roc_curves = compute_roc_data(scaled_models, dataset.X_test, dataset.y_test)
+    roc_curves: Dict[str, Dict[str, Any]] = {}
     roc_curves.update(
         compute_roc_data(
-            {"Soft-Voting Ensemble": ensemble_pipeline},
-            dataset.X_test_original.to_numpy(dtype=float),
-            dataset.y_test,
+            {"Wearable Logistic Regression": wearable_lr_pipeline},
+            X_test_w,
+            wearable_ds.y_test,
+        )
+    )
+    roc_curves.update(
+        compute_roc_data(
+            {"Wearable Random Forest": rf_model},
+            wearable_ds.X_test,
+            wearable_ds.y_test,
+        )
+    )
+    roc_curves.update(
+        compute_roc_data(
+            {"Clinical Soft-Voting Ensemble": clinical_ensemble_pipeline},
+            X_test_c,
+            clinical_ds.y_test,
         )
     )
 
-    risk_probabilities = generate_risk_probabilities(
-        ensemble_pipeline, dataset.X_test_original.to_numpy(dtype=float)
-    )
+    if include_xgboost:
+        xgb_model = train_xgboost(
+            wearable_ds.X_train, wearable_ds.y_train, random_state=random_state
+        )
+        evaluations.append(
+            evaluate_model(xgb_model, wearable_ds.X_test, wearable_ds.y_test, model_name="XGBoost")
+        )
+        roc_curves.update(
+            compute_roc_data({"XGBoost": xgb_model}, wearable_ds.X_test, wearable_ds.y_test)
+        )
+
+    feature_importance = compute_feature_importance(rf_model, wearable_ds.feature_names)
+
+    risk_probabilities = generate_risk_probabilities(wearable_lr_pipeline, X_test_w)
     decision_labels = generate_decision_labels(risk_probabilities)
-    decision_features = create_decision_dataset(dataset.X_test_original, risk_probabilities)
+    decision_features = create_decision_dataset(wearable_ds.X_test_original, risk_probabilities)
     decision_model = train_decision_model(
         decision_features, decision_labels, random_state=random_state
     )
 
     saved_hazard: Optional[str] = None
+    saved_clinical: Optional[str] = None
     saved_decision: Optional[str] = None
     if save_artifacts:
-        saved_hazard = str(save_model(ensemble_pipeline, hazard_model_path))
+        saved_hazard = str(save_model(wearable_lr_pipeline, hazard_model_path))
+        saved_clinical = str(save_model(clinical_ensemble_pipeline, clinical_model_path))
         saved_decision = str(save_model(decision_model, decision_model_path))
 
     return TrainingPipelineResult(
@@ -303,5 +458,6 @@ def run_training_pipeline(
         feature_importance=feature_importance,
         roc_curves=roc_curves,
         saved_hazard_model_path=saved_hazard,
+        saved_clinical_model_path=saved_clinical,
         saved_decision_model_path=saved_decision,
     )
