@@ -26,9 +26,27 @@ from cardynex_core.storage.repository import HealthRepository, append_health_rec
 
 class TestFrontendIndependence(unittest.TestCase):
     def test_no_frontend_modules_loaded(self) -> None:
-        forbidden = {"streamlit", "plotly", "matplotlib"}
-        loaded = forbidden.intersection(sys.modules.keys())
-        self.assertEqual(loaded, set(), f"Unexpected frontend modules loaded: {loaded}")
+        import subprocess
+
+        code = (
+            "import sys, cardynex_core; "
+            "s = cardynex_core.CardynexService(); "
+            "s.close(); "
+            "forbidden = {'streamlit', 'plotly', 'matplotlib', 'reportlab'}; "
+            "loaded = sorted(forbidden.intersection(sys.modules.keys())); "
+            "assert not loaded, f'Unexpected frontend modules loaded: {loaded}'"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"Frontend independence check failed: {proc.stderr or proc.stdout}",
+        )
 
 
 class TestDataAndTraining(unittest.TestCase):
