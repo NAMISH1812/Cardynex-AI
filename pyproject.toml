@@ -19,10 +19,11 @@ dependencies = [
 
 [project.optional-dependencies]
 plots = ["matplotlib>=3.7"]
+pdf = ["reportlab>=4.0", "matplotlib>=3.7"]
 auth = ["bcrypt>=4.0"]
 dotenv = ["python-dotenv>=1.0"]
 training = ["xgboost>=2.0"]
-dev = ["pytest>=8.0", "matplotlib>=3.7"]
+dev = ["pytest>=8.0", "matplotlib>=3.7", "reportlab>=4.0"]
 
 [tool.setuptools.packages.find]
 include = ["cardynex_core*"]

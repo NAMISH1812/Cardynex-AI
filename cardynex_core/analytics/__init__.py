@@ -6,6 +6,10 @@ from cardynex_core.analytics.alerts import (
     export_alert_report_csv,
     generate_safety_recommendation,
 )
+from cardynex_core.analytics.pdf_reports import (
+    DEFAULT_CLINICAL_LIMITATIONS,
+    generate_cardiovascular_pdf_report,
+)
 from cardynex_core.analytics.reporting import (
     build_health_report,
     export_health_report_csv,
@@ -42,4 +46,6 @@ __all__ = [
     "compute_daily_and_weekly_trends",
     "detect_statistical_anomalies",
     "build_wearable_analytics_report",
+    "DEFAULT_CLINICAL_LIMITATIONS",
+    "generate_cardiovascular_pdf_report",
 ]

@@ -209,7 +209,7 @@ class TestCardynexServiceIntegration(unittest.TestCase):
 
             # 6. Capabilities discovery
             caps = service.list_capabilities()
-            self.assertEqual(len(caps), 13)
+            self.assertEqual(len(caps), 14)
 
     def test_invalid_metrics_raises_value_error(self) -> None:
         bad = PatientMetrics(
@@ -473,6 +473,58 @@ class TestModelValidationAndLeakage(unittest.TestCase):
                 # JSON serializable for Agensi skill output
                 json.dumps(report.to_dict())
                 json.dumps(wearable_report.to_dict())
+
+
+class TestPdfReports(unittest.TestCase):
+    def test_generate_comprehensive_downloadable_pdf_report(self) -> None:
+        import base64
+
+        with CardynexService(db_path=":memory:") as service:
+            # Record 2 checkups so longitudinal trend charts are generated
+            a1 = service.assess_patient(
+                age=55, sex=1, blood_pressure=140, cholesterol=240, heart_rate=135, exang=0, oldpeak=1.2,
+                username="pdf_patient", persist=True,
+            )
+            a2 = service.assess_patient(
+                age=55, sex=1, blood_pressure=160, cholesterol=280, heart_rate=150, exang=1, oldpeak=2.8,
+                username="pdf_patient", persist=True,
+            )
+            explanation = service.explain_patient(
+                age=55, sex=1, blood_pressure=160, cholesterol=280, heart_rate=150, exang=1, oldpeak=2.8,
+                include_waterfall_image=True,
+            )
+            wearable_payload = [
+                {"timestamp": "2026-12-20T08:00:00Z", "age": 55, "sex": 1, "blood_pressure": 135, "cholesterol": 230, "heart_rate": 130, "exang": 0, "oldpeak": 1.0},
+                {"timestamp": "2026-12-21T08:00:00Z", "age": 55, "sex": 1, "blood_pressure": 145, "cholesterol": 250, "heart_rate": 140, "exang": 0, "oldpeak": 1.5},
+                {"timestamp": "2026-12-22T08:00:00Z", "age": 55, "sex": 1, "blood_pressure": 160, "cholesterol": 280, "heart_rate": 150, "exang": 1, "oldpeak": 2.8},
+            ]
+            wearable_analytics = service.compute_wearable_analytics(wearable_payload)
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                pdf_path = Path(tmpdir) / "cardynex_report.pdf"
+                pdf_res = service.generate_pdf_report(
+                    username="pdf_patient",
+                    output_path=pdf_path,
+                    assessment=a2,
+                    wearable_analytics=wearable_analytics,
+                    explanation=explanation,
+                    return_base64=True,
+                )
+
+                self.assertTrue(pdf_path.exists())
+                self.assertGreater(pdf_res.size_bytes, 10_000)
+                self.assertEqual(pdf_path.stat().st_size, pdf_res.size_bytes)
+                self.assertIsNotNone(pdf_res.pdf_base64)
+
+                raw_pdf = base64.b64decode(pdf_res.pdf_base64)
+                self.assertTrue(raw_pdf.startswith(b"%PDF-"))
+                self.assertIn("Executive Analytical Summary", pdf_res.sections_included)
+                self.assertIn("Visualizations", pdf_res.sections_included)
+                self.assertIn("Model Explanations", pdf_res.sections_included)
+                self.assertIn("Model Limitations & Clinical Disclaimer", pdf_res.sections_included)
+
+                # JSON serializable for Agensi skill output
+                json.dumps(pdf_res.to_dict())
 
 
 if __name__ == "__main__":

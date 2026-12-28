@@ -25,6 +25,7 @@ cardynex_core/
 │   ├── risk.py              # Risk level, health status, and monitoring insight classification
 │   ├── alerts.py            # Alert thresholds, safety recommendations, alert timeline & CSV export
 │   ├── reporting.py         # Health analytics report builder + JSON / CSV / Markdown exporters
+│   ├── pdf_reports.py       # Downloadable ReportLab PDF reports (summaries, charts, SHAP explanations & limitations)
 │   └── wearable.py          # Wearable analytics: completeness scores, rolling averages, daily/weekly trends & anomaly detection
 ├── storage/
 │   ├── repository.py        # Configurable SQLite HealthRepository (no import-time side effects) & CSV logger
@@ -82,7 +83,7 @@ with CardynexService(db_path=":memory:") as service:
 
 ## Agensi Skill Mapping
 
-`CardynexService.list_capabilities()` exposes the 13 core tool boundaries ready for Agensi skill registration:
+`CardynexService.list_capabilities()` exposes the 14 core tool boundaries ready for Agensi skill registration:
 
 | Capability | Method | Output |
 |---|---|---|
@@ -93,6 +94,7 @@ with CardynexService(db_path=":memory:") as service:
 | Batch wearable JSON analysis | `analyze_wearable_json(...)` | `WearableBatchResult` |
 | Wearable analytics (rolling, trends, anomalies, completeness) | `compute_wearable_analytics(...)` | `WearableAnalyticsReport` |
 | Health analytics & reports | `get_health_report(...)` / `export_health_report(...)` | `HealthReport` / JSON, CSV, Markdown |
+| Downloadable PDF reports (ReportLab) | `generate_pdf_report(...)` | `PdfReportResult` (file + base64) |
 | Alert analytics & safety | `get_alert_report(...)` / `export_alert_report_csv(...)` | `AlertReport` / CSV |
 | AI wellness guidance | `ask_health_assistant(...)` | `AssistantResponse` |
 | ML training & evaluation | `train_and_evaluate(...)` | `TrainingPipelineResult` |

@@ -502,3 +502,14 @@ class ModelValidationReport(SerializableMixin):
     feature_set: str = "clinical"
     include_engineered_features: bool = True
     tune_threshold: bool = True
+
+
+@dataclass(frozen=True)
+class PdfReportResult(SerializableMixin):
+    """Metadata and downloadable payload for a generated ReportLab PDF report."""
+
+    generated_at: str
+    size_bytes: int
+    sections_included: List[str]
+    file_path: Optional[str] = None
+    pdf_base64: Optional[str] = None

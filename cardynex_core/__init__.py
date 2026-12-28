@@ -26,6 +26,7 @@ from cardynex_core.schemas import (
     ModelEvaluation,
     ModelValidationReport,
     PatientMetrics,
+    PdfReportResult,
     RiskAssessment,
     RollingAverageSeries,
     TrendBucket,
@@ -70,4 +71,5 @@ __all__ = [
     "LeakageCheckItem",
     "DataLeakageReport",
     "ModelValidationReport",
+    "PdfReportResult",
 ]

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Union
 
 from cardynex_core.analytics.alerts import build_alert_report, export_alert_report_csv
+from cardynex_core.analytics.pdf_reports import generate_cardiovascular_pdf_report
 from cardynex_core.analytics.reporting import (
     build_health_report,
     export_health_report_csv,
@@ -47,6 +48,7 @@ from cardynex_core.schemas import (
     IndividualExplanation,
     ModelValidationReport,
     PatientMetrics,
+    PdfReportResult,
     RiskAssessment,
     WaterfallPlotData,
     WearableAnalyticsReport,
@@ -483,6 +485,44 @@ class CardynexService:
         )
 
     # -----------------------------
+    # Tool 11: Downloadable PDF Report Generation (ReportLab)
+    # -----------------------------
+
+    def generate_pdf_report(
+        self,
+        username: Optional[str] = None,
+        output_path: Optional[Union[str, Path]] = None,
+        title: str = "Cardynex AI — Cardiovascular Intelligence Report",
+        assessment: Optional[RiskAssessment] = None,
+        wearable_analytics: Optional[WearableAnalyticsReport] = None,
+        explanation: Optional[IndividualExplanation] = None,
+        global_shap: Optional[GlobalShapReport] = None,
+        validation_report: Optional[ModelValidationReport] = None,
+        include_user_history: bool = True,
+        return_base64: bool = True,
+    ) -> PdfReportResult:
+        """Generate a professional downloadable PDF report with summaries, charts, SHAP explanations, and limitations."""
+        health_report = (
+            self.get_health_report(username) if (username and include_user_history) else None
+        )
+        alert_report = (
+            self.get_alert_report(username) if (username and include_user_history) else None
+        )
+        return generate_cardiovascular_pdf_report(
+            title=title,
+            patient_id=username,
+            assessment=assessment,
+            health_report=health_report,
+            wearable_analytics=wearable_analytics,
+            alert_report=alert_report,
+            explanation=explanation,
+            global_shap=global_shap,
+            validation_report=validation_report,
+            output_path=output_path,
+            return_base64=return_base64,
+        )
+
+    # -----------------------------
     # Skill Metadata Discovery (Agensi)
     # -----------------------------
 
@@ -541,5 +581,9 @@ class CardynexService:
             {
                 "name": "validate_models",
                 "description": "Run Stratified K-Fold cross-validation (sensitivity, specificity, ROC-AUC, Brier score), calibration curves, and automated data leakage checks.",
+            },
+            {
+                "name": "generate_pdf_report",
+                "description": "Generate a professional downloadable PDF report (ReportLab) with analytical summaries, embedded visualizations, SHAP model explanations, and clinical limitations.",
             },
         ]
