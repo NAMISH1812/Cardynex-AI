@@ -597,5 +597,29 @@ class TestDataPrivacy(unittest.TestCase):
         self.assertNotIn("sk-live123456789", redact_text("token sk-live123456789"))
 
 
+class TestCalibrationComparison(unittest.TestCase):
+    def test_nested_cv_six_configurations_and_holdout_preserved(self) -> None:
+        with CardynexService() as service:
+            report = service.compare_calibrations(
+                holdout_test_size=0.2,
+                outer_splits=3,
+                inner_splits=3,
+                n_bins=10,
+                include_plots=True,
+            )
+            self.assertEqual(report.dev_rows_used + report.holdout_rows_untouched, report.total_dataset_rows)
+            self.assertGreater(report.holdout_rows_untouched, 150)
+            self.assertEqual(len(report.entries), 6)
+            methods_by_mode = {
+                mode: {e.calibration_method for e in report.entries if e.mode == mode}
+                for mode in ("wearable", "clinical")
+            }
+            self.assertEqual(methods_by_mode["wearable"], {"uncalibrated", "platt_sigmoid", "isotonic"})
+            self.assertEqual(methods_by_mode["clinical"], {"uncalibrated", "platt_sigmoid", "isotonic"})
+            self.assertIsNotNone(report.wearable_plot)
+            self.assertIsNotNone(report.clinical_plot)
+            json.dumps(report.to_dict())
+
+
 if __name__ == "__main__":
     unittest.main()

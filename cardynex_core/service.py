@@ -35,6 +35,7 @@ from cardynex_core.data.wearable import (
     load_wearable_csv,
     load_wearable_json,
 )
+from cardynex_core.ml.calibration import run_calibration_comparison
 from cardynex_core.ml.explainability import ShapExplainer
 from cardynex_core.ml.inference import CardiovascularPredictor
 from cardynex_core.ml.models import ModelRegistry
@@ -43,6 +44,7 @@ from cardynex_core.ml.validation import run_data_leakage_checks, run_model_valid
 from cardynex_core.schemas import (
     AlertReport,
     AssistantResponse,
+    CalibrationComparisonReport,
     ClinicalPatientMetrics,
     DataLeakageReport,
     GlobalShapReport,
@@ -497,6 +499,31 @@ class CardynexService:
             dataset_path=dataset_path,
             feature_set=feature_set,
             include_engineered_features=include_engineered_features,
+        )
+
+    def compare_calibrations(
+        self,
+        dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
+        holdout_test_size: float = 0.2,
+        outer_splits: int = 5,
+        inner_splits: int = 5,
+        n_bins: int = 10,
+        include_plots: bool = False,
+        wearable_plot_path: Optional[Union[str, Path]] = None,
+        clinical_plot_path: Optional[Union[str, Path]] = None,
+        image_format: str = "png",
+    ) -> CalibrationComparisonReport:
+        """Compare Uncalibrated, Platt Scaling, and Isotonic Regression via Nested Stratified CV (holdout untouched)."""
+        return run_calibration_comparison(
+            dataset_path=dataset_path,
+            holdout_test_size=holdout_test_size,
+            outer_splits=outer_splits,
+            inner_splits=inner_splits,
+            n_bins=n_bins,
+            include_plots=include_plots,
+            wearable_plot_path=wearable_plot_path,
+            clinical_plot_path=clinical_plot_path,
+            image_format=image_format,
         )
 
     # -----------------------------

@@ -513,3 +513,50 @@ class PdfReportResult(SerializableMixin):
     sections_included: List[str]
     file_path: Optional[str] = None
     pdf_base64: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class CalibrationBenchmarkEntry(SerializableMixin):
+    """Nested Stratified CV evaluation for one model + calibration configuration."""
+
+    mode: str  # "wearable" or "clinical"
+    base_model: str
+    calibration_method: str  # "uncalibrated", "platt_sigmoid", or "isotonic"
+    config_name: str
+    outer_splits: int
+    inner_splits: int
+    mean_accuracy: float
+    std_accuracy: float
+    mean_sensitivity: float
+    std_sensitivity: float
+    mean_specificity: float
+    std_specificity: float
+    mean_roc_auc: float
+    std_roc_auc: float
+    mean_brier_score: float
+    std_brier_score: float
+    oof_accuracy: float
+    oof_sensitivity: float
+    oof_specificity: float
+    oof_roc_auc: float
+    oof_brier_score: float
+    ece: float
+    calibration_curve: CalibrationCurveData
+    folds: List[FoldMetrics]
+
+
+@dataclass(frozen=True)
+class CalibrationComparisonReport(SerializableMixin):
+    """Comparative Nested Stratified CV report across all 6 uncalibrated/Platt/Isotonic configurations."""
+
+    total_dataset_rows: int
+    dev_rows_used: int
+    holdout_rows_untouched: int
+    outer_splits: int
+    inner_splits: int
+    n_bins: int
+    entries: List[CalibrationBenchmarkEntry]
+    recommended_wearable: str
+    recommended_clinical: str
+    wearable_plot: Optional[Dict[str, Any]] = None
+    clinical_plot: Optional[Dict[str, Any]] = None

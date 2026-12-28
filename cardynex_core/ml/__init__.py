@@ -1,5 +1,12 @@
 """Machine learning model management, training, evaluation, and inference."""
 
+from cardynex_core.ml.calibration import (
+    build_calibrated_estimator,
+    build_clinical_ensemble_pipeline,
+    build_wearable_lr_pipeline,
+    evaluate_nested_cv_calibration,
+    run_calibration_comparison,
+)
 from cardynex_core.ml.evaluation import (
     compute_feature_importance,
     compute_roc_data,
@@ -60,4 +67,9 @@ __all__ = [
     "cross_validate_model",
     "run_data_leakage_checks",
     "run_model_validation_suite",
+    "build_wearable_lr_pipeline",
+    "build_clinical_ensemble_pipeline",
+    "build_calibrated_estimator",
+    "evaluate_nested_cv_calibration",
+    "run_calibration_comparison",
 ]
