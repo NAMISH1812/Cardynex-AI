@@ -4,6 +4,14 @@ Designed to be consumed directly in Python services or packaged as an AI agent
 skill for Agensi.
 """
 
+from cardynex_core.privacy import (
+    PrivacyConfig,
+    SensitiveDataFilter,
+    configure_privacy_logging,
+    get_safe_logger,
+    redact_text,
+    sanitize_payload,
+)
 from cardynex_core.schemas import (
     AlertRecord,
     AlertReport,
@@ -39,8 +47,17 @@ from cardynex_core.schemas import (
 )
 from cardynex_core.service import CardynexService
 
+# Enforce PII/PHI/secret log redaction automatically on package import
+configure_privacy_logging("cardynex_core")
+
 __all__ = [
     "CardynexService",
+    "PrivacyConfig",
+    "SensitiveDataFilter",
+    "configure_privacy_logging",
+    "get_safe_logger",
+    "redact_text",
+    "sanitize_payload",
     "PatientMetrics",
     "ClinicalPatientMetrics",
     "AlertTrigger",

@@ -14,7 +14,7 @@ from cardynex_core.schemas import AlertRecord, HealthRecord
 
 
 class HealthRepository:
-    """Thread-safe, configurable SQLite store with no import-time side effects."""
+    """Thread-safe, configurable SQLite store defaulting to in-memory processing (`:memory:`)."""
 
     def __init__(self, db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
         self._is_memory = str(db_path) == ":memory:"
@@ -26,6 +26,10 @@ class HealthRepository:
             check_same_thread=False,
         )
         self._initialize_schema()
+
+    @property
+    def is_in_memory(self) -> bool:
+        return self._is_memory
 
     def _initialize_schema(self) -> None:
         cursor = self._conn.cursor()

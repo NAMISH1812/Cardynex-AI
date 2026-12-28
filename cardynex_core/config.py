@@ -17,7 +17,11 @@ DEFAULT_WEARABLE_MODEL_PATH = DEFAULT_MODELS_DIR / "wearable_logistic_regression
 DEFAULT_CLINICAL_MODEL_PATH = DEFAULT_MODELS_DIR / "clinical_soft_voting_ensemble.pkl"
 DEFAULT_HAZARD_MODEL_PATH = DEFAULT_WEARABLE_MODEL_PATH
 DEFAULT_DECISION_MODEL_PATH = DEFAULT_MODELS_DIR / "decision_random_forest.pkl"
-DEFAULT_DB_PATH = REPO_ROOT / "database" / "users.db"
+# Privacy-first defaults: in-memory SQLite processing & external API calls disabled
+DEFAULT_PERSISTENT_DB_PATH = REPO_ROOT / "database" / "users.db"
+DEFAULT_DB_PATH: str = ":memory:"
+DEFAULT_ALLOW_EXTERNAL_API: bool = False
+DEFAULT_IN_MEMORY_ONLY: bool = True
 
 # All 4 official UCI Heart Disease hospital cohort files
 UCI_COHORT_FILES: Tuple[str, ...] = (

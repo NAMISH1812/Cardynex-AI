@@ -21,12 +21,14 @@ from cardynex_core.assistant.engine import (
     context_from_health_record,
 )
 from cardynex_core.config import (
+    DEFAULT_ALLOW_EXTERNAL_API,
     DEFAULT_CLINICAL_MODEL_PATH,
     DEFAULT_DATASET_PATH,
     DEFAULT_DB_PATH,
     DEFAULT_DECISION_MODEL_PATH,
     DEFAULT_HAZARD_MODEL_PATH,
 )
+from cardynex_core.privacy import PrivacyConfig, configure_privacy_logging
 from cardynex_core.data.preprocessing import load_cleveland_dataset
 from cardynex_core.data.wearable import (
     load_raw_wearable_data,
@@ -71,10 +73,12 @@ class CardynexService:
         clinical_model_path: Union[str, Path] = DEFAULT_CLINICAL_MODEL_PATH,
         decision_model_path: Union[str, Path] = DEFAULT_DECISION_MODEL_PATH,
         db_path: Union[str, Path] = DEFAULT_DB_PATH,
+        allow_external_api: bool = DEFAULT_ALLOW_EXTERNAL_API,
         assistant_engine: Optional[HealthAssistantEngine] = None,
         repository: Optional[HealthRepository] = None,
         registry: Optional[ModelRegistry] = None,
     ) -> None:
+        configure_privacy_logging("cardynex_core")
         self.registry = registry or ModelRegistry(
             hazard_model_path=hazard_model_path,
             clinical_model_path=clinical_model_path,
@@ -83,7 +87,18 @@ class CardynexService:
         self.predictor = CardiovascularPredictor(registry=self.registry)
         self.explainer = ShapExplainer(registry=self.registry)
         self.repository = repository or HealthRepository(db_path=db_path)
-        self.assistant = assistant_engine or HealthAssistantEngine()
+        self.assistant = assistant_engine or HealthAssistantEngine(
+            allow_external_api=allow_external_api
+        )
+        self.privacy_config = PrivacyConfig(
+            in_memory_only=self.repository.is_in_memory,
+            allow_external_api=self.assistant.allow_external_api,
+            redact_logs=True,
+        )
+
+    def get_privacy_status(self) -> Dict[str, Any]:
+        """Return active privacy controls (in-memory processing, external API gate, log redaction)."""
+        return self.privacy_config.to_dict()
 
     def close(self) -> None:
         self.repository.close()

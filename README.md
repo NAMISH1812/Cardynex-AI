@@ -102,6 +102,12 @@ with CardynexService(db_path=":memory:") as service:
 | SHAP individual explanation & waterfall | `explain_patient(...)` / `render_waterfall_plot(...)` | `IndividualExplanation` / `WaterfallPlotData` |
 | Global SHAP importance rankings | `get_shap_importance_rankings(...)` | `GlobalShapReport` |
 
+## Data Privacy by Design
+
+- **In-Memory Processing by Default**: `CardynexService()` and `HealthRepository()` default to SQLite `:memory:` (`db_path=":memory:"`) with `persist=False` on assessments and in-memory bytes/base64 outputs on PDF/plot exports — zero patient data is written to disk unless explicitly opted in.
+- **External API Calls Disabled by Default**: `HealthAssistantEngine` and `CardynexService` default to `allow_external_api=False`, preventing any patient metrics from being sent to third-party LLM endpoints unless explicitly enabled (`allow_external_api=True`).
+- **Sensitive Data Log Redaction**: `cardynex_core/privacy.py` automatically attaches `SensitiveDataFilter` to all `cardynex_core` loggers on import, scrubbing credentials (Bearer tokens, API keys, passwords), PII (emails, usernames, patient IDs), and clinical PHI (heart rate, blood pressure, cholesterol, risk scores) from log messages and error strings.
+
 ## Running Tests
 
 ```bash

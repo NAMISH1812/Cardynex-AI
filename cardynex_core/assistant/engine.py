@@ -16,12 +16,16 @@ except ImportError:  # pragma: no cover
 
 from cardynex_core.analytics.risk import classify_risk_level
 from cardynex_core.config import (
+    DEFAULT_ALLOW_EXTERNAL_API,
     DEFAULT_LLM_MAX_TOKENS,
     DEFAULT_LLM_MODEL,
     DEFAULT_LLM_TEMPERATURE,
     DEFAULT_LLM_TIMEOUT_SECONDS,
 )
+from cardynex_core.privacy import get_safe_logger, redact_text
 from cardynex_core.schemas import AssistantResponse, HealthRecord, RiskAssessment
+
+logger = get_safe_logger(__name__)
 
 QUICK_QUESTIONS: Dict[str, str] = {
     "diet": "How can I improve my diet?",
@@ -83,7 +87,7 @@ def context_from_assessment(assessment: RiskAssessment) -> str:
 
 
 class HealthAssistantEngine:
-    """Stateless AI cardiovascular wellness assistant backed by an OpenAI-compatible chat API."""
+    """Stateless AI cardiovascular wellness assistant with external API calls disabled by default."""
 
     def __init__(
         self,
@@ -93,10 +97,16 @@ class HealthAssistantEngine:
         temperature: float = DEFAULT_LLM_TEMPERATURE,
         max_tokens: int = DEFAULT_LLM_MAX_TOKENS,
         timeout: int = DEFAULT_LLM_TIMEOUT_SECONDS,
+        allow_external_api: bool = DEFAULT_ALLOW_EXTERNAL_API,
     ) -> None:
-        load_dotenv()
-        self.api_key = api_key if api_key is not None else os.getenv("GROQ_API_KEY")
-        self.api_url = api_url if api_url is not None else os.getenv("GROQ_API_URL")
+        self.allow_external_api = bool(allow_external_api)
+        if self.allow_external_api:
+            load_dotenv()
+            self.api_key = api_key if api_key is not None else os.getenv("GROQ_API_KEY")
+            self.api_url = api_url if api_url is not None else os.getenv("GROQ_API_URL")
+        else:
+            self.api_key = api_key
+            self.api_url = api_url
         self.model = model
         self.temperature = temperature
         self.max_tokens = max_tokens
@@ -129,7 +139,19 @@ class HealthAssistantEngine:
         )
 
     def generate_response(self, user_data: str, user_question: str) -> AssistantResponse:
-        """Query the configured chat completion endpoint and return a structured AssistantResponse."""
+        """Query the configured chat completion endpoint if external APIs are explicitly enabled."""
+        if not self.allow_external_api:
+            logger.info("Blocked external LLM API call because allow_external_api=False.")
+            return AssistantResponse(
+                success=False,
+                reply="",
+                model=self.model,
+                error=(
+                    "External API calls are disabled by default for data privacy. "
+                    "Initialize with allow_external_api=True to opt in."
+                ),
+            )
+
         if not self.api_key or not self.api_url:
             return AssistantResponse(
                 success=False,
@@ -160,30 +182,35 @@ class HealthAssistantEngine:
                 timeout=self.timeout,
             )
         except Exception as exc:
+            safe_err = redact_text(str(exc))
+            logger.warning("External assistant connection failed: %s", safe_err)
             return AssistantResponse(
                 success=False,
                 reply="",
                 model=self.model,
-                error=f"Connection error: {exc}",
+                error=f"Connection error: {safe_err}",
             )
 
         if response.status_code != 200:
+            logger.warning("External assistant returned HTTP %s", response.status_code)
             return AssistantResponse(
                 success=False,
                 reply="",
                 model=self.model,
-                error=f"API request failed ({response.status_code}): {response.text}",
+                error=f"API request failed with status code {response.status_code}.",
             )
 
         try:
             result = response.json()
             raw_reply = str(result["choices"][0]["message"]["content"])
         except Exception as exc:
+            safe_err = redact_text(str(exc))
+            logger.warning("External assistant response parsing failed: %s", safe_err)
             return AssistantResponse(
                 success=False,
                 reply="",
                 model=self.model,
-                error=f"Response parsing error: {exc}",
+                error=f"Response parsing error: {safe_err}",
             )
 
         cleaned = strip_think_tags(raw_reply)

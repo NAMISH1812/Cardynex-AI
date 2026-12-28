@@ -111,7 +111,7 @@ class TestAssistantEngine(unittest.TestCase):
         self.assertEqual(strip_think_tags(raw), "## Health Assessment\nStay healthy.")
 
     def test_missing_config_returns_structured_error(self) -> None:
-        engine = HealthAssistantEngine(api_key="", api_url="")
+        engine = HealthAssistantEngine(api_key="", api_url="", allow_external_api=True)
         resp = engine.generate_response("Heart Rate: 100", "Diet tips?")
         self.assertFalse(resp.success)
         self.assertIsNotNone(resp.error)
@@ -131,7 +131,11 @@ class TestAssistantEngine(unittest.TestCase):
         }
         mock_post.return_value = mock_resp
 
-        engine = HealthAssistantEngine(api_key="test-key", api_url="https://api.example.com/v1/chat")
+        engine = HealthAssistantEngine(
+            api_key="test-key",
+            api_url="https://api.example.com/v1/chat",
+            allow_external_api=True,
+        )
         resp = engine.generate_response("Heart Rate: 80", "How is my heart?")
         self.assertTrue(resp.success)
         self.assertEqual(resp.reply, "## Health Assessment\nLooks good.")
@@ -525,6 +529,72 @@ class TestPdfReports(unittest.TestCase):
 
                 # JSON serializable for Agensi skill output
                 json.dumps(pdf_res.to_dict())
+
+
+class TestDataPrivacy(unittest.TestCase):
+    def test_defaults_to_in_memory_and_external_api_disabled(self) -> None:
+        with CardynexService() as service:
+            status = service.get_privacy_status()
+            self.assertTrue(status["in_memory_only"])
+            self.assertFalse(status["allow_external_api"])
+            self.assertTrue(status["redact_logs"])
+            self.assertTrue(service.repository.is_in_memory)
+
+    @patch("cardynex_core.assistant.engine.requests.post")
+    def test_external_api_blocked_by_default(self, mock_post: MagicMock) -> None:
+        engine = HealthAssistantEngine(
+            api_key="gsk_secret_token_123456",
+            api_url="https://api.example.com/v1/chat",
+        )
+        resp = engine.generate_response("Heart Rate: 145", "Diet tips?")
+        self.assertFalse(resp.success)
+        self.assertIn("disabled by default", resp.error.lower())
+        mock_post.assert_not_called()
+
+    def test_log_redaction_strips_pii_phi_and_secrets(self) -> None:
+        import logging
+        from cardynex_core.privacy import get_safe_logger, redact_text, sanitize_payload
+
+        captured: list = []
+
+        class _ListHandler(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                captured.append(record.getMessage())
+
+        logger = get_safe_logger("cardynex_core.test_privacy")
+        logger.setLevel(logging.INFO)
+        handler = _ListHandler()
+        logger.addHandler(handler)
+        try:
+            logger.info(
+                "Auth Bearer gsk_supersecretkey999 for jane.doe@hospital.org "
+                "password=MySecret123 heart_rate=155 blood_pressure=168 username=jdoe"
+            )
+            logger.info("Payload: %s", {"password": "abc", "cholesterol": 280, "status": "ok"})
+        finally:
+            logger.removeHandler(handler)
+
+        self.assertEqual(len(captured), 2)
+        first = captured[0]
+        self.assertNotIn("gsk_supersecretkey999", first)
+        self.assertNotIn("jane.doe@hospital.org", first)
+        self.assertNotIn("MySecret123", first)
+        self.assertNotIn("155", first)
+        self.assertNotIn("168", first)
+        self.assertNotIn("jdoe", first)
+        self.assertIn("[REDACTED]", first)
+        self.assertIn("[REDACTED_EMAIL]", first)
+
+        second = captured[1]
+        self.assertNotIn("abc", second)
+        self.assertNotIn("280", second)
+        self.assertIn("ok", second)
+
+        cleaned = sanitize_payload({"email": "a@b.com", "heart_rate": 140, "model": "lr"})
+        self.assertEqual(cleaned["email"], "[REDACTED]")
+        self.assertEqual(cleaned["heart_rate"], "[REDACTED]")
+        self.assertEqual(cleaned["model"], "lr")
+        self.assertNotIn("sk-live123456789", redact_text("token sk-live123456789"))
 
 
 if __name__ == "__main__":
