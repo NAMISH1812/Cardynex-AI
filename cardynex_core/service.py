@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import inspect
 import io
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Union
 
-from cardynex_core.analytics.alerts import build_alert_report, export_alert_report_csv
+from cardynex_core.analytics.alerts import (
+    build_alert_report,
+    evaluate_alert,
+    export_alert_report_csv,
+)
 from cardynex_core.analytics.pdf_reports import generate_cardiovascular_pdf_report
 from cardynex_core.analytics.reporting import (
     build_health_report,
@@ -14,8 +19,17 @@ from cardynex_core.analytics.reporting import (
     export_health_report_json,
     export_health_report_markdown,
 )
-from cardynex_core.analytics.wearable import build_wearable_analytics_report
+from cardynex_core.analytics.risk import (
+    classify_health_status,
+    classify_risk_level,
+    generate_monitoring_insight,
+)
+from cardynex_core.analytics.wearable import (
+    build_wearable_analytics_report,
+    compute_data_completeness,
+)
 from cardynex_core.assistant.engine import (
+    QUICK_QUESTIONS,
     HealthAssistantEngine,
     context_from_assessment,
     context_from_health_record,
@@ -23,13 +37,18 @@ from cardynex_core.assistant.engine import (
 from cardynex_core.config import (
     DEFAULT_ALLOW_EXTERNAL_API,
     DEFAULT_CLINICAL_MODEL_PATH,
+    DEFAULT_COMBINED_DATASET_PATH,
+    DEFAULT_DATASET_DIR,
     DEFAULT_DATASET_PATH,
     DEFAULT_DB_PATH,
     DEFAULT_DECISION_MODEL_PATH,
     DEFAULT_HAZARD_MODEL_PATH,
 )
-from cardynex_core.privacy import PrivacyConfig, configure_privacy_logging
-from cardynex_core.data.preprocessing import load_cleveland_dataset
+from cardynex_core.data.preprocessing import (
+    build_combined_uci_dataset,
+    load_cleveland_dataset,
+    preprocess_dataset,
+)
 from cardynex_core.data.wearable import (
     load_raw_wearable_data,
     load_wearable_csv,
@@ -40,14 +59,28 @@ from cardynex_core.ml.explainability import ShapExplainer
 from cardynex_core.ml.inference import CardiovascularPredictor
 from cardynex_core.ml.models import ModelRegistry
 from cardynex_core.ml.training import TrainingPipelineResult, run_training_pipeline
-from cardynex_core.ml.validation import run_data_leakage_checks, run_model_validation_suite
+from cardynex_core.ml.validation import (
+    render_calibration_plot as _render_calibration_plot,
+    run_data_leakage_checks,
+    run_model_validation_suite,
+)
+from cardynex_core.privacy import (
+    PrivacyConfig,
+    configure_privacy_logging,
+    redact_text,
+    sanitize_payload,
+)
 from cardynex_core.schemas import (
+    AlertRecord,
     AlertReport,
     AssistantResponse,
     CalibrationComparisonReport,
     ClinicalPatientMetrics,
+    DataCompletenessReport,
     DataLeakageReport,
+    FeatureContribution,
     GlobalShapReport,
+    HealthRecord,
     HealthReport,
     IndividualExplanation,
     ModelValidationReport,
@@ -58,7 +91,8 @@ from cardynex_core.schemas import (
     WearableAnalyticsReport,
     WearableBatchResult,
 )
-from cardynex_core.storage.repository import HealthRepository
+from cardynex_core.storage.auth import UserAuthService
+from cardynex_core.storage.repository import HealthRepository, append_health_record_csv
 
 
 class CardynexService:
@@ -89,6 +123,7 @@ class CardynexService:
         self.predictor = CardiovascularPredictor(registry=self.registry)
         self.explainer = ShapExplainer(registry=self.registry)
         self.repository = repository or HealthRepository(db_path=db_path)
+        self.auth = UserAuthService(repository=self.repository)
         self.assistant = assistant_engine or HealthAssistantEngine(
             allow_external_api=allow_external_api
         )
@@ -565,67 +600,288 @@ class CardynexService:
         )
 
     # -----------------------------
-    # Skill Metadata Discovery (Agensi)
+    # Tool 12: Direct Data, Risk, Storage, Auth, Calibration Plots & Privacy Utilities
     # -----------------------------
 
+    def build_combined_dataset(
+        self,
+        dataset_dir: Union[str, Path] = DEFAULT_DATASET_DIR,
+        output_path: Union[str, Path] = DEFAULT_COMBINED_DATASET_PATH,
+    ) -> Dict[str, Any]:
+        """Merge, clean, and deduplicate all available UCI Heart Disease hospital cohorts."""
+        df = build_combined_uci_dataset(dataset_dir=dataset_dir, output_path=output_path)
+        return {
+            "output_path": str(output_path),
+            "total_rows": int(len(df)),
+            "positive_rate": round(float(df["num"].mean()), 4),
+            "columns": list(df.columns),
+        }
+
+    def preprocess_heart_dataset(
+        self,
+        dataset_path: Union[str, Path] = DEFAULT_DATASET_PATH,
+        feature_set: str = "wearable",
+        include_engineered_features: bool = False,
+        test_size: float = 0.2,
+        random_state: int = 42,
+    ) -> Dict[str, Any]:
+        """Load, split, impute, and scale the heart dataset and return split metadata."""
+        ds = preprocess_dataset(
+            dataset_path=dataset_path,
+            test_size=test_size,
+            random_state=random_state,
+            feature_set=feature_set,
+            include_engineered_features=include_engineered_features,
+        )
+        return {
+            "feature_set": feature_set,
+            "include_engineered_features": include_engineered_features,
+            "feature_names": ds.feature_names,
+            "train_rows": int(len(ds.y_train)),
+            "test_rows": int(len(ds.y_test)),
+            "train_positive_rate": round(float(ds.y_train.mean()), 4),
+            "test_positive_rate": round(float(ds.y_test.mean()), 4),
+        }
+
+    def score_wearable_completeness(
+        self,
+        source: Union[str, Path, io.IOBase, Any],
+        input_format: str = "auto",
+        is_raw_content: bool = False,
+    ) -> DataCompletenessReport:
+        """Score cell-level and row-level wearable data completeness without running ML inference."""
+        raw_df = load_raw_wearable_data(
+            source, input_format=input_format, is_raw_content=is_raw_content
+        )
+        return compute_data_completeness(raw_df)
+
+    def classify_risk(self, risk_probability: float) -> Dict[str, Any]:
+        """Classify a risk probability into risk level, health status, insight, and alert trigger."""
+        prob = float(risk_probability)
+        alert = evaluate_alert(prob)
+        return {
+            "risk_probability": round(prob, 4),
+            "risk_level": classify_risk_level(prob),
+            "health_status": classify_health_status(prob),
+            "monitoring_insight": generate_monitoring_insight(prob),
+            "alert": alert.to_dict() if alert is not None else None,
+        }
+
+    def get_feature_contributions(
+        self,
+        age: float,
+        sex: int,
+        blood_pressure: float,
+        cholesterol: float,
+        heart_rate: float,
+        exang: int,
+        oldpeak: float,
+    ) -> List[FeatureContribution]:
+        """Compute sorted per-feature SHAP contributions for a single wearable patient."""
+        metrics = PatientMetrics(
+            age=age,
+            sex=sex,
+            blood_pressure=blood_pressure,
+            cholesterol=cholesterol,
+            heart_rate=heart_rate,
+            exang=exang,
+            oldpeak=oldpeak,
+        )
+        return self.explainer.compute_feature_contributions(metrics)
+
+    def render_calibration_plot(
+        self,
+        validation_report: ModelValidationReport,
+        output_path: Optional[Union[str, Path]] = None,
+        image_format: str = "png",
+        return_base64: bool = True,
+    ) -> Dict[str, Any]:
+        """Render a headless calibration reliability curve plot from a ModelValidationReport."""
+        return _render_calibration_plot(
+            [m.calibration for m in validation_report.models],
+            output_path=output_path,
+            image_format=image_format,
+            return_base64=return_base64,
+        )
+
+    def save_health_record(
+        self,
+        username: str,
+        heart_rate: float,
+        blood_pressure: float,
+        cholesterol: float,
+        risk_probability: float,
+        recommendation: str,
+        timestamp: Optional[str] = None,
+    ) -> HealthRecord:
+        """Persist a health record in the configured repository (in-memory by default)."""
+        return self.repository.save_health_record(
+            username=username,
+            heart_rate=heart_rate,
+            blood_pressure=blood_pressure,
+            cholesterol=cholesterol,
+            risk_probability=risk_probability,
+            recommendation=recommendation,
+            timestamp=timestamp,
+        )
+
+    def get_health_records(self, username: str) -> List[HealthRecord]:
+        """Retrieve all stored health records for a user."""
+        return self.repository.get_health_records(username)
+
+    def log_health_record_csv(
+        self,
+        csv_path: Union[str, Path],
+        heart_rate: float,
+        blood_pressure: float,
+        cholesterol: float,
+        risk_probability: float,
+        recommendation: str,
+        timestamp: Optional[str] = None,
+    ) -> str:
+        """Append a health record to an explicit CSV history file and return its path."""
+        return str(
+            append_health_record_csv(
+                csv_path=csv_path,
+                heart_rate=heart_rate,
+                blood_pressure=blood_pressure,
+                cholesterol=cholesterol,
+                risk_probability=risk_probability,
+                recommendation=recommendation,
+                timestamp=timestamp,
+            )
+        )
+
+    def create_alert(
+        self,
+        username: str,
+        severity: str,
+        message: str,
+        timestamp: Optional[str] = None,
+    ) -> AlertRecord:
+        """Create and store a cardiovascular alert for a user."""
+        return self.repository.create_alert(
+            username=username,
+            severity=severity,
+            message=message,
+            timestamp=timestamp,
+        )
+
+    def register_user(
+        self,
+        username: str,
+        name: str,
+        email: str,
+        password: str,
+    ) -> bool:
+        """Register a new user in the configured repository."""
+        return self.auth.register_user(
+            username=username, name=name, email=email, password=password
+        )
+
+    def authenticate_user(self, username: str, password: str) -> bool:
+        """Verify user credentials against the configured repository."""
+        return self.auth.authenticate_user(username=username, password=password)
+
     @staticmethod
-    def list_capabilities() -> List[Dict[str, Any]]:
-        """Describe the available tool capabilities for Agensi skill registration."""
-        return [
-            {
-                "name": "assess_patient",
-                "description": "Predict cardiovascular risk probability, health status, clinical recommendation, and alert triggers from 7 wearable vitals (Wearable Logistic Regression).",
-            },
-            {
-                "name": "assess_clinical_patient",
-                "description": "Predict cardiovascular risk from all 13 clinical workup features using the Full Clinical Soft-Voting Ensemble.",
-            },
-            {
-                "name": "simulate_live_monitoring",
-                "description": "Generate simulated wearable cardiovascular telemetry with real-time risk and decision predictions.",
-            },
-            {
-                "name": "analyze_wearable_csv",
-                "description": "Validate, clean, and batch-analyze wearable CSV datasets for cardiovascular risk trends and critical events.",
-            },
-            {
-                "name": "get_health_report",
-                "description": "Compute historical cardiovascular analytics, vital statistics, risk distributions, and exportable JSON/CSV/Markdown reports.",
-            },
-            {
-                "name": "get_alert_report",
-                "description": "Summarize cardiovascular risk alerts, severity distribution, timeline, and clinical safety recommendations.",
-            },
-            {
-                "name": "ask_health_assistant",
-                "description": "Generate personalized cardiovascular wellness guidance using patient health context and an LLM backend.",
-            },
-            {
-                "name": "train_and_evaluate",
-                "description": "Preprocess the Cleveland dataset, train hazard & decision ML models, and compute evaluation metrics, ROC-AUC, and feature importances.",
-            },
-            {
-                "name": "explain_patient",
-                "description": "Compute individual SHAP feature contributions, risk/protective drivers, and waterfall plot data (with optional headless PNG/SVG image).",
-            },
-            {
-                "name": "get_shap_importance_rankings",
-                "description": "Compute global SHAP feature importance rankings (mean |SHAP|) across the Cleveland dataset or a wearable batch.",
-            },
-            {
-                "name": "analyze_wearable_json",
-                "description": "Validate, clean, and batch-analyze wearable JSON payloads (file, JSON string, or list/dict) for cardiovascular risk.",
-            },
-            {
-                "name": "compute_wearable_analytics",
-                "description": "Compute wearable data completeness scores, rolling averages, daily/weekly trends, and statistical anomalies (Z-score & IQR) from CSV or JSON.",
-            },
-            {
-                "name": "validate_models",
-                "description": "Run Stratified K-Fold cross-validation (sensitivity, specificity, ROC-AUC, Brier score), calibration curves, and automated data leakage checks.",
-            },
-            {
-                "name": "generate_pdf_report",
-                "description": "Generate a professional downloadable PDF report (ReportLab) with analytical summaries, embedded visualizations, SHAP model explanations, and clinical limitations.",
-            },
+    def list_quick_questions() -> Dict[str, str]:
+        """Return pre-built cardiovascular wellness quick questions for the AI assistant."""
+        return dict(QUICK_QUESTIONS)
+
+    @staticmethod
+    def redact_sensitive_text(text: str) -> str:
+        """Scrub PII, PHI, and credential secrets from free-form text."""
+        return redact_text(text)
+
+    @staticmethod
+    def sanitize_sensitive_payload(payload: Any) -> Any:
+        """Recursively redact sensitive fields in dicts/lists before logging or display."""
+        return sanitize_payload(payload)
+
+    # -----------------------------
+    # Skill Metadata Discovery & Unified Agent Dispatcher (Agensi)
+    # -----------------------------
+
+    @classmethod
+    def list_capabilities(cls) -> List[Dict[str, Any]]:
+        """Describe every tool capability on CardynexService for Agensi AI agent registration."""
+        registry = [
+            ("assess_patient", "prediction", "Predict cardiovascular risk probability, health status, clinical recommendation, and alert triggers from 7 wearable vitals (Platt-scaled Wearable Logistic Regression)."),
+            ("assess_clinical_patient", "prediction", "Predict cardiovascular risk from all 13 clinical workup features using the Platt-scaled Full Clinical Soft-Voting Ensemble."),
+            ("simulate_live_monitoring", "prediction", "Generate bounded, seedable synthetic wearable telemetry with live risk and decision predictions."),
+            ("analyze_wearable_csv", "wearable", "Validate, clean, and batch-analyze wearable CSV datasets for cardiovascular risk trends and critical events."),
+            ("analyze_wearable_json", "wearable", "Validate, clean, and batch-analyze wearable JSON payloads (file, string, list, or dict) for cardiovascular risk."),
+            ("analyze_clinical_batch", "prediction", "Validate all 13 clinical features and run batch Clinical Soft-Voting Ensemble predictions (strictly blocking missing clinical features by default)."),
+            ("compute_wearable_analytics", "wearable", "Compute wearable data completeness scores, rolling averages, daily/weekly trends, and statistical anomalies (Z-score & IQR) from CSV or JSON."),
+            ("score_wearable_completeness", "wearable", "Score cell-level and row-level wearable data completeness and quality grade without running ML inference."),
+            ("classify_risk", "analytics", "Classify a risk probability into risk level, health status, clinical monitoring insight, and alert trigger."),
+            ("get_health_report", "reporting", "Compute longitudinal cardiovascular analytics, vital statistics, risk distributions, and trends for a user."),
+            ("export_health_report", "reporting", "Export a user's health analytics report as JSON, CSV, or Markdown."),
+            ("generate_pdf_report", "reporting", "Generate a professional downloadable PDF report (ReportLab) with analytical summaries, embedded charts, SHAP explanations, and clinical limitations."),
+            ("get_alert_report", "alerts", "Summarize cardiovascular risk alerts, severity distribution, timeline, and clinical safety recommendations."),
+            ("export_alert_report_csv", "alerts", "Export a user's cardiovascular alert history as CSV."),
+            ("create_alert", "alerts", "Create and store a cardiovascular alert for a user."),
+            ("save_health_record", "storage", "Persist a health record in the configured repository (in-memory by default)."),
+            ("get_health_records", "storage", "Retrieve all stored health records for a user."),
+            ("log_health_record_csv", "storage", "Append a health record to an explicit CSV history file."),
+            ("register_user", "auth", "Register a new user in the configured repository with salted password hashing."),
+            ("authenticate_user", "auth", "Verify user credentials against the configured repository."),
+            ("ask_health_assistant", "assistant", "Generate personalized cardiovascular wellness guidance using patient context and an LLM backend (opt-in via allow_external_api=True)."),
+            ("list_quick_questions", "assistant", "Return pre-built cardiovascular wellness quick questions for the AI assistant."),
+            ("explain_patient", "explainability", "Compute individual SHAP feature contributions, risk/protective drivers, and waterfall plot data (with optional headless PNG/SVG image)."),
+            ("get_feature_contributions", "explainability", "Compute sorted per-feature SHAP contributions for a single wearable patient."),
+            ("render_waterfall_plot", "explainability", "Render a headless SHAP waterfall plot image (PNG/SVG) from an IndividualExplanation."),
+            ("get_shap_importance_rankings", "explainability", "Compute global SHAP feature importance rankings (mean |SHAP|) across a dataset or wearable batch."),
+            ("train_and_evaluate", "ml_ops", "Preprocess the combined dataset, train Platt-scaled Wearable LR, Clinical Soft-Voting Ensemble, and Decision RF, and return holdout metrics."),
+            ("validate_models", "ml_ops", "Run Stratified K-Fold CV (accuracy, TPR, TNR, ROC-AUC, Brier score), calibration curves, and 6 automated data leakage checks."),
+            ("check_data_leakage", "ml_ops", "Run 6 automated data leakage checks on the dataset split and preprocessing pipeline."),
+            ("compare_calibrations", "ml_ops", "Compare Uncalibrated, Platt Scaling, and Isotonic Regression via Nested Stratified CV across both modes (holdout untouched)."),
+            ("render_calibration_plot", "ml_ops", "Render a headless calibration reliability curve plot from a ModelValidationReport."),
+            ("build_combined_dataset", "data", "Merge, clean, and deduplicate all available UCI Heart Disease hospital cohorts into processed.combined.data."),
+            ("preprocess_heart_dataset", "data", "Load, split, impute, and scale the heart dataset and return stratified split metadata."),
+            ("get_privacy_status", "privacy", "Return active privacy controls (in-memory processing, external API gate, log redaction)."),
+            ("redact_sensitive_text", "privacy", "Scrub PII, PHI, and credential secrets from free-form text."),
+            ("sanitize_sensitive_payload", "privacy", "Recursively redact sensitive fields in dicts/lists before logging or display."),
         ]
+        capabilities: List[Dict[str, Any]] = []
+        for name, category, description in registry:
+            fn = getattr(cls, name)
+            sig = inspect.signature(fn)
+            params = [
+                p_name
+                for p_name in sig.parameters
+                if p_name not in ("self", "cls")
+            ]
+            capabilities.append(
+                {
+                    "name": name,
+                    "category": category,
+                    "description": description,
+                    "parameters": params,
+                }
+            )
+        return capabilities
+
+    @staticmethod
+    def _serialize_result(value: Any) -> Any:
+        if hasattr(value, "to_dict") and callable(value.to_dict):
+            return value.to_dict()
+        if isinstance(value, list):
+            return [CardynexService._serialize_result(item) for item in value]
+        if isinstance(value, tuple):
+            return [CardynexService._serialize_result(item) for item in value]
+        if isinstance(value, dict):
+            return {k: CardynexService._serialize_result(v) for k, v in value.items()}
+        return value
+
+    def invoke_capability(self, capability_name: str, **kwargs: Any) -> Any:
+        """Invoke any registered CardynexService capability by name and return JSON-serializable output."""
+        valid_names = {c["name"] for c in self.list_capabilities()}
+        if capability_name not in valid_names:
+            raise ValueError(
+                f"Unknown capability '{capability_name}'. "
+                f"Available capabilities: {sorted(valid_names)}"
+            )
+        method = getattr(self, capability_name)
+        result = method(**kwargs)
+        return self._serialize_result(result)

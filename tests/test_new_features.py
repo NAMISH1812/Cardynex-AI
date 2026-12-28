@@ -277,5 +277,105 @@ class TestPrivacyAndMissingFeatureGuards(unittest.TestCase):
             self.assertEqual(res.summary.dropped_rows, 1)
 
 
+class TestUnifiedCardynexServiceFacade(unittest.TestCase):
+    def test_all_capabilities_discoverable_and_invokable_by_agent(self) -> None:
+        with CardynexService() as service:
+            caps = service.list_capabilities()
+            cap_names = {c["name"] for c in caps}
+            self.assertEqual(len(caps), 36)
+            for c in caps:
+                self.assertIn("category", c)
+                self.assertIn("parameters", c)
+                self.assertTrue(hasattr(service, c["name"]))
+
+            # Direct agent invocation via invoke_capability returns JSON-serializable output
+            privacy = service.invoke_capability("get_privacy_status")
+            self.assertTrue(privacy["in_memory_only"])
+
+            risk_info = service.invoke_capability("classify_risk", risk_probability=0.88)
+            self.assertEqual(risk_info["risk_level"], "High Risk")
+            self.assertEqual(risk_info["alert"]["severity"], "Critical")
+
+            self.assertTrue(
+                service.invoke_capability(
+                    "register_user",
+                    username="agent_u1",
+                    name="Agent User",
+                    email="u1@example.com",
+                    password="pw123",
+                )
+            )
+            self.assertTrue(
+                service.invoke_capability(
+                    "authenticate_user", username="agent_u1", password="pw123"
+                )
+            )
+
+            rec = service.invoke_capability(
+                "save_health_record",
+                username="agent_u1",
+                heart_rate=135,
+                blood_pressure=142,
+                cholesterol=235,
+                risk_probability=0.62,
+                recommendation="Seek Medical Attention",
+            )
+            self.assertEqual(rec["username"], "agent_u1")
+            recs = service.invoke_capability("get_health_records", username="agent_u1")
+            self.assertEqual(len(recs), 1)
+
+            alert = service.invoke_capability(
+                "create_alert",
+                username="agent_u1",
+                severity="High",
+                message="Elevated risk",
+            )
+            self.assertEqual(alert["severity"], "High")
+
+            comp = service.invoke_capability(
+                "score_wearable_completeness",
+                source=[{"age": 50, "sex": 1, "trestbps": 120, "chol": None, "thalach": 140, "exang": 0, "oldpeak": 0.5}],
+            )
+            self.assertEqual(comp["total_rows"], 1)
+            self.assertEqual(comp["missing_counts"]["chol"], 1)
+
+            contribs = service.invoke_capability(
+                "get_feature_contributions",
+                age=55, sex=1, blood_pressure=150, cholesterol=260,
+                heart_rate=145, exang=1, oldpeak=2.5,
+            )
+            self.assertEqual(len(contribs), 7)
+
+            prep = service.invoke_capability("preprocess_heart_dataset", feature_set="wearable")
+            self.assertGreater(prep["train_rows"], 600)
+
+            quick = service.invoke_capability("list_quick_questions")
+            self.assertIn("diet", quick)
+
+            redacted = service.invoke_capability(
+                "redact_sensitive_text", text="token Bearer gsk_secret999999"
+            )
+            self.assertNotIn("gsk_secret999999", redacted)
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                csv_out = service.invoke_capability(
+                    "log_health_record_csv",
+                    csv_path=Path(tmpdir) / "hist.csv",
+                    heart_rate=120,
+                    blood_pressure=130,
+                    cholesterol=210,
+                    risk_probability=0.35,
+                    recommendation="Rest Recommended",
+                )
+                self.assertTrue(Path(csv_out).exists())
+
+            # Unknown capability raises ValueError
+            with self.assertRaises(ValueError):
+                service.invoke_capability("nonexistent_tool")
+
+            # Verify everything returned above is JSON-serializable
+            json.dumps([privacy, risk_info, rec, recs, alert, comp, contribs, prep, quick, redacted])
+
+
 if __name__ == "__main__":
     unittest.main()

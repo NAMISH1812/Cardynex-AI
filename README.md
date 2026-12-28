@@ -168,7 +168,7 @@ Models were trained strictly on the 689-row development split and evaluated once
 | **Calibration Suite** | `compare_calibrations(holdout_test_size=0.2, outer_splits=5, inner_splits=5, include_plots=False)` | Runs 5×5 Nested Stratified CV comparing Uncalibrated vs. Platt Scaling vs. Isotonic Regression across both modes with holdout untouched. | `CalibrationComparisonReport` |
 | **Model Training** | `train_and_evaluate(dataset_path=..., save_artifacts=False, include_xgboost=False)` | End-to-end dual-mode training, Platt calibration, holdout evaluation, and optional artifact persistence. | `TrainingPipelineResult` |
 | **AI Assistant** | `ask_health_assistant(question, username=None, assessment=None)` | Patient-context wellness Q&A via OpenAI-compatible/Groq LLM endpoint with `<think>` tag stripping (disabled by default for privacy). | `AssistantResponse` |
-| **Privacy & Discovery** | `get_privacy_status()` / `list_capabilities()` | Inspects active privacy controls and enumerates all 14 Agensi skill capabilities. | `Dict` / `List[Dict]` |
+| **Privacy & Discovery** | `get_privacy_status()` / `list_capabilities()` / `invoke_capability(name, **kwargs)` | Inspects active privacy controls, enumerates all 36 Agensi skill capabilities (with categories & parameter lists), and dynamically invokes any capability with JSON-serializable output. | `Dict` / `List[Dict]` / `Any` |
 
 ### Lower-Level Module Functions
 - **`cardynex_core.data.preprocessing`**: `build_combined_uci_dataset`, `load_cleveland_dataset`, `engineer_cardiovascular_features`, `engineer_wearable_array`, `preprocess_dataset`

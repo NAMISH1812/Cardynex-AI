@@ -231,7 +231,7 @@ class TestCardynexServiceIntegration(unittest.TestCase):
 
             # 6. Capabilities discovery
             caps = service.list_capabilities()
-            self.assertEqual(len(caps), 14)
+            self.assertGreaterEqual(len(caps), 36)
 
     def test_invalid_metrics_raises_value_error(self) -> None:
         bad = PatientMetrics(
